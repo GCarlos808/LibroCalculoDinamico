@@ -12,7 +12,8 @@ find_package(Qt6 REQUIRED COMPONENTS Widgets Charts)
 # Solo los .cpp. AUTOMOC detecta el .h desde el #include.
 # Un .h con Q_OBJECT listado aqui, sin su .cpp, rompe el enlace.
 file(GLOB PROYECTO_FUENTES CONFIGURE_DEPENDS
-     ${CMAKE_SOURCE_DIR}/src/*.cpp)
+     ${CMAKE_SOURCE_DIR}/src/*.cpp
+     ${CMAKE_SOURCE_DIR}/src/*.h)
 
 # Usa HojaCalculo, Celda y Coordenadas, que todavia no tienen .cpp.
 list(FILTER PROYECTO_FUENTES EXCLUDE REGEX "GraficoEstadistico\\.cpp$")
