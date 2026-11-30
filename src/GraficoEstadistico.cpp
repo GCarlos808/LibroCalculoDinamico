@@ -14,24 +14,31 @@
 #include <QPieSeries>
 #include <QPieSlice>
 
-GraficoEstadistico::GraficoEstadistico(QWidget* parent) : QWidget(parent), vista(new QChartView(this)) {
+GraficoEstadistico::GraficoEstadistico(QWidget* parent)
+    : QWidget(parent), vista(new QChartView(this))
+{
     QVBoxLayout* disposicion = new QVBoxLayout(this);
     disposicion->setContentsMargins(0, 0, 0, 0);
     disposicion->addWidget(vista);
     vista->setRenderHint(QPainter::Antialiasing);
 }
 
-GraficoEstadistico::~GraficoEstadistico() {
-
+GraficoEstadistico::~GraficoEstadistico()
+{
+    // 'vista' es hijo de este widget y se destruye con el (junto con su QChart).
 }
 
-void GraficoEstadistico::reemplazarGrafico(QChart* nuevo) {
+// Segun la documentacion de Qt, QChartView::setChart() NO elimina el
+// grafico anterior: hay que borrarlo para evitar fugas de memoria.
+void GraficoEstadistico::reemplazarGrafico(QChart* nuevo)
+{
     QChart* anterior = vista->chart();
     vista->setChart(nuevo);
     delete anterior;
 }
 
-bool GraficoEstadistico::establecerRango(const HojaCalculo* hoja, const Rango& rangoEntrada, TipoGrafico tipo, const QString& titulo){
+bool GraficoEstadistico::establecerRango(const HojaCalculo* hoja, const Rango& rangoEntrada, TipoGrafico tipo, const QString& titulo)
+{
     if (hoja == nullptr) return false;
 
     Rango rango = rangoEntrada;
@@ -44,7 +51,7 @@ bool GraficoEstadistico::establecerRango(const HojaCalculo* hoja, const Rango& r
     const int  colEtiqueta = rango.columna1;
     const int  colValor    = unaColumna ? rango.columna1 : rango.columna1 + 1;
 
-    // 1: contar filas graficables
+    // Pasada 1: contar filas graficables
     int cantidad = 0;
     for (int f = rango.fila1; f <= rango.fila2; ++f) {
         const Celda* c = hoja->celda(f, colValor);
@@ -55,7 +62,7 @@ bool GraficoEstadistico::establecerRango(const HojaCalculo* hoja, const Rango& r
     }
     if (cantidad == 0) return false;
 
-    // 2: copiar a arreglos dinamicos propios
+    // Pasada 2: copiar a arreglos dinamicos propios
     QString* etiquetas = new QString[cantidad];
     double*  valores   = new double[cantidad];
     int i = 0;
@@ -69,15 +76,13 @@ bool GraficoEstadistico::establecerRango(const HojaCalculo* hoja, const Rango& r
             etiquetas[i] = Coordenadas::textoCelda(f, colEtiqueta);
         } else {
             const Celda* ce = hoja->celda(f, colEtiqueta);
-            etiquetas[i] = (ce != nullptr && !ce->textoMostrado().isEmpty())
-                               ? ce->textoMostrado()
-                               : Coordenadas::textoCelda(f, colEtiqueta);
+            etiquetas[i] = (ce != nullptr && !ce->textoMostrado().isEmpty()) ? ce->textoMostrado() : Coordenadas::textoCelda(f, colEtiqueta);
         }
         ++i;
     }
 
     if (tipo == TipoGrafico::Barras) mostrarBarras(titulo, etiquetas, valores, cantidad);
-    else                             mostrarPastel(titulo, etiquetas, valores, cantidad);
+    else mostrarPastel(titulo, etiquetas, valores, cantidad);
 
     delete[] etiquetas;
     delete[] valores;
@@ -99,8 +104,9 @@ void GraficoEstadistico::mostrarBarras(const QString& titulo, const QString* eti
     grafico->setAnimationOptions(QChart::SeriesAnimations);
 
     QBarCategoryAxis* ejeX = new QBarCategoryAxis();
-    for (int i = 0; i < cantidad; ++i) ejeX->append(etiquetas[i]);
-    grafico->addAxis(ejeX, Qt::AlignBottom); // el grafico se hace duenio del eje
+    for (int i = 0; i < cantidad; ++i)
+        ejeX->append(etiquetas[i]);
+    grafico->addAxis(ejeX, Qt::AlignBottom);// el grafico se hace dueno del eje
     serie->attachAxis(ejeX);
 
     QValueAxis* ejeY = new QValueAxis();
@@ -111,7 +117,8 @@ void GraficoEstadistico::mostrarBarras(const QString& titulo, const QString* eti
     reemplazarGrafico(grafico);
 }
 
-void GraficoEstadistico::mostrarPastel(const QString& titulo, const QString* etiquetas, const double* valores, int cantidad) {
+void GraficoEstadistico::mostrarPastel(const QString& titulo, const QString* etiquetas, const double* valores, int cantidad)
+{
     double total = 0;
     for (int i = 0; i < cantidad; ++i)
         total += valores[i];
@@ -132,10 +139,12 @@ void GraficoEstadistico::mostrarPastel(const QString& titulo, const QString* eti
     reemplazarGrafico(grafico);
 }
 
-void GraficoEstadistico::limpiar() {
+void GraficoEstadistico::limpiar()
+{
     reemplazarGrafico(new QChart());
 }
 
-bool GraficoEstadistico::guardarImagen(const QString& ruta) const {
+bool GraficoEstadistico::guardarImagen(const QString& ruta) const
+{
     return vista->grab().save(ruta);
 }
