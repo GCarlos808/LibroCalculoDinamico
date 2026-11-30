@@ -11,7 +11,7 @@ class QLineEdit;
 class QLabel;
 class QToolBar;
 class QDockWidget;
-class TablaHoja;
+class QTableWidget;
 class LibroTrabajo;
 class HojaCalculo;
 class GraficoEstadistico;
@@ -48,7 +48,7 @@ private slots:
 
 private:
     LibroTrabajo* libro;
-    TablaHoja* tabla;
+    QTableWidget* tabla;
     QTabWidget* pestanas;
     QLineEdit* barraFormulas;
     QLabel* indicadorCelda;
@@ -59,6 +59,7 @@ private:
 
     void crearMenuPrincipal();
     void aplicarEstilo();
+    void crearLibroVisual();
 };
 
 #endif // VENTANAPRINCIPAL_H

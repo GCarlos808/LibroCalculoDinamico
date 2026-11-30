@@ -10,6 +10,14 @@
 #include <QMessageBox>
 #include <QStatusBar>
 #include <QStyle>
+#include <QTableWidget>
+#include <QTabWidget>
+#include <QLineEdit>
+#include <QVBoxLayout>
+#include <QHBoxLayout>
+#include <QHeaderView>
+#include <QWidget>
+#include <QAbstractItemView>
 
 namespace {
 
@@ -23,16 +31,17 @@ QString pedirArchivo(QWidget* padre, bool guardar, const QString& titulo,
 
 } // namespace
 
+
 VentanaPrincipal::VentanaPrincipal(QWidget* parent)
     : QMainWindow(parent),
-      libro(nullptr),
-      tabla(nullptr),
-      pestanas(nullptr),
-      barraFormulas(nullptr),
-      indicadorCelda(nullptr),
-      cinta(nullptr),
-      panelGraficos(nullptr),
-      grafico(nullptr)
+    libro(nullptr),
+    tabla(nullptr),
+    pestanas(nullptr),
+    barraFormulas(nullptr),
+    indicadorCelda(nullptr),
+    cinta(nullptr),
+    panelGraficos(nullptr),
+    grafico(nullptr)
 {
     setWindowTitle("Libro de Cálculo Dinámico");
     resize(1100, 700);
@@ -41,15 +50,18 @@ VentanaPrincipal::VentanaPrincipal(QWidget* parent)
     crearMenuPrincipal();
     aplicarEstilo();
 
-    // La cuadrícula, la cinta y la barra de fórmulas entran en las siguientes partes.
     QLabel* portada = new QLabel(
-        "Libro de Cálculo Dinámico\n\nElige una opción del menú para empezar", this);
-    portada->setObjectName("portada");
+        "Libro de Cálculo Dinámico\n\n"
+        "Selecciona Archivo -> Nuevo libro para comenzar",
+        this);
+
     portada->setAlignment(Qt::AlignCenter);
+
     setCentralWidget(portada);
 
     statusBar()->showMessage("Listo");
 }
+
 
 VentanaPrincipal::~VentanaPrincipal()
 {
@@ -172,12 +184,68 @@ void VentanaPrincipal::alSeleccionarCelda() {}
 
 void VentanaPrincipal::alConfirmarBarraFormulas() {}
 
-void VentanaPrincipal::alCambiarPestana(int) {}
+
+void VentanaPrincipal::alCambiarPestana(int indice)
+{
+    if (pestanas == nullptr || indice < 0)
+        return;
+
+    tabla = qobject_cast<QTableWidget*>(
+        pestanas->widget(indice));
+
+    if (tabla != nullptr) {
+        statusBar()->showMessage(
+            pestanas->tabText(indice));
+    }
+}
+
+
 
 void VentanaPrincipal::alAgregarHoja()
 {
-    statusBar()->showMessage("Nueva hoja: se conecta cuando estén las pestañas del libro.");
+    if (pestanas == nullptr) {
+        alNuevoLibro();
+        return;
+    }
+
+    int numero = pestanas->count() + 1;
+
+    QTableWidget* nuevaTabla =
+        new QTableWidget(100, 26);
+
+    QStringList columnas;
+
+    for (int i = 0; i < 26; i++) {
+        columnas << QString(QChar('A' + i));
+    }
+
+    nuevaTabla->setHorizontalHeaderLabels(columnas);
+
+    QStringList filas;
+
+    for (int i = 1; i <= 100; i++) {
+        filas << QString::number(i);
+    }
+
+    nuevaTabla->setVerticalHeaderLabels(filas);
+
+    nuevaTabla->horizontalHeader()->setSectionResizeMode(
+        QHeaderView::Stretch);
+
+    nuevaTabla->setEditTriggers(
+        QAbstractItemView::DoubleClicked |
+        QAbstractItemView::EditKeyPressed |
+        QAbstractItemView::AnyKeyPressed);
+
+    pestanas->addTab(
+        nuevaTabla,
+        "Hoja " + QString::number(numero));
+
+    pestanas->setCurrentWidget(nuevaTabla);
+
+    statusBar()->showMessage("Nueva hoja creada");
 }
+
 
 void VentanaPrincipal::alActualizarBarraEstado() {}
 
@@ -191,11 +259,18 @@ void VentanaPrincipal::alRehacer()
     statusBar()->showMessage("Rehacer: se conecta con el historial del libro.");
 }
 
+
 void VentanaPrincipal::alNuevoLibro()
 {
     rutaActual.clear();
-    statusBar()->showMessage("Libro nuevo. La cuadrícula se arma en la siguiente parte.");
+
+    crearLibroVisual();
+
+    setWindowTitle("Libro de Cálculo Dinámico - Libro nuevo");
+
+    statusBar()->showMessage("Libro nuevo creado correctamente");
 }
+
 
 void VentanaPrincipal::alAbrirXls3()
 {
@@ -253,6 +328,147 @@ void VentanaPrincipal::alExportarCSV()
         return;
     statusBar()->showMessage("CSV de salida: " + ruta + "  ·  la exportación la hace el módulo de archivos");
 }
+
+
+void VentanaPrincipal::crearLibroVisual()
+{
+    // Widget principal del libro.
+    QWidget* contenedor = new QWidget(this);
+
+    QVBoxLayout* layout = new QVBoxLayout(contenedor);
+
+    // Barra de formulas.
+    QHBoxLayout* barra = new QHBoxLayout();
+
+    indicadorCelda = new QLabel("A1", contenedor);
+
+    barraFormulas = new QLineEdit(contenedor);
+    barraFormulas->setPlaceholderText("Escribe un valor o formula...");
+
+    barra->addWidget(indicadorCelda);
+    barra->addWidget(barraFormulas);
+
+    layout->addLayout(barra);
+
+    // Pestañas de las hojas.
+    pestanas = new QTabWidget(contenedor);
+
+    layout->addWidget(pestanas);
+
+    // Crear primera hoja.
+    QTableWidget* nuevaTabla = new QTableWidget(100, 26);
+
+    QStringList columnas;
+
+    for (int i = 0; i < 26; i++) {
+        columnas << QString(QChar('A' + i));
+    }
+
+    nuevaTabla->setHorizontalHeaderLabels(columnas);
+
+    nuevaTabla->setVerticalHeaderLabels(
+        [&]() {
+            QStringList filas;
+
+            for (int i = 1; i <= 100; i++) {
+                filas << QString::number(i);
+            }
+
+            return filas;
+        }()
+        );
+
+    nuevaTabla->horizontalHeader()->setSectionResizeMode(
+        QHeaderView::Stretch);
+
+    nuevaTabla->verticalHeader()->setDefaultSectionSize(25);
+
+    nuevaTabla->setSelectionBehavior(
+        QAbstractItemView::SelectItems);
+
+    nuevaTabla->setSelectionMode(
+        QAbstractItemView::ExtendedSelection);
+
+    nuevaTabla->setEditTriggers(
+        QAbstractItemView::DoubleClicked |
+        QAbstractItemView::EditKeyPressed |
+        QAbstractItemView::AnyKeyPressed);
+
+    pestanas->addTab(nuevaTabla, "Hoja 1");
+
+    tabla = nuevaTabla;
+
+    // Detectar cambios en las celdas.
+    connect(nuevaTabla, &QTableWidget::cellChanged,
+            this, [this](int fila, int columna) {
+
+                QString nombreColumna =
+                    QString(QChar('A' + columna));
+
+                indicadorCelda->setText(
+                    nombreColumna + QString::number(fila + 1));
+
+                statusBar()->showMessage(
+                    "Celda modificada: " +
+                    nombreColumna + QString::number(fila + 1));
+            });
+
+    // Detectar cambio de pestaña.
+    connect(pestanas, &QTabWidget::currentChanged,
+            this, &VentanaPrincipal::alCambiarPestana);
+
+    // Seleccionar una celda.
+    connect(nuevaTabla, &QTableWidget::currentCellChanged,
+            this, [this](int fila, int columna, int, int) {
+
+                if (fila < 0 || columna < 0)
+                    return;
+
+                QString nombreColumna =
+                    QString(QChar('A' + columna));
+
+                indicadorCelda->setText(
+                    nombreColumna + QString::number(fila + 1));
+
+                QTableWidgetItem* item =
+                    tabla->item(fila, columna);
+
+                if (item != nullptr) {
+                    barraFormulas->setText(item->text());
+                } else {
+                    barraFormulas->clear();
+                }
+            });
+
+    // Actualizar contenido desde la barra de formulas.
+    connect(barraFormulas, &QLineEdit::returnPressed,
+            this, [this]() {
+
+                if (tabla == nullptr)
+                    return;
+
+                int fila = tabla->currentRow();
+                int columna = tabla->currentColumn();
+
+                if (fila < 0 || columna < 0)
+                    return;
+
+                QTableWidgetItem* item =
+                    tabla->item(fila, columna);
+
+                if (item == nullptr) {
+                    item = new QTableWidgetItem();
+                    tabla->setItem(fila, columna, item);
+                }
+
+                item->setText(barraFormulas->text());
+
+                tabla->setFocus();
+            });
+
+    setCentralWidget(contenedor);
+}
+
 
 void VentanaPrincipal::alOrdenarAscendente()
 {

@@ -20,6 +20,8 @@ set(CPP_PENDIENTES
     ${CMAKE_SOURCE_DIR}/src/GraficoEstadistico.cpp
     ${CMAKE_SOURCE_DIR}/src/Serializador.cpp
     ${CMAKE_SOURCE_DIR}/src/ArchivoCSV.cpp
+    ${CMAKE_SOURCE_DIR}/src/EvaluadorFormulas.cpp
+    ${CMAKE_SOURCE_DIR}/src/LibroTrabajo.cpp
 )
 
 qt_add_executable(LibroCalculo
