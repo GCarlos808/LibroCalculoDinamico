@@ -371,33 +371,19 @@ void LibroTrabajo::establecerContenidoCelda(
         pilas->registrar(accion);
     }
 
+    // Guardar el contenido original de la celda.
+    // Si comienza con '=', Celda la clasifica automaticamente como formula.
     celda->establecerContenido(texto);
 
-    // Evaluar si el contenido es una formula.
-    if (celda->tipo() == TipoContenido::Formula) {
-
-        ResultadoEvaluacion resultado =
-            motor->evaluar(texto, hoja, this);
-
-        if (resultado.error != CodigoError::Ninguno) {
-
-            celda->establecerError(resultado.error);
-
-        } else if (resultado.esTexto) {
-
-            celda->establecerResultadoTexto(resultado.texto);
-
-        } else {
-
-            celda->establecerResultadoNumero(resultado.numero);
-        }
-    }
-
+    // Actualizar primero las dependencias para que el libro conozca
+    // las referencias que acaban de cambiar.
     reconstruirDependencias();
 
-    emit celdaActualizada(hoja, fila, columna);
-
+    // Evaluar todas las formulas. En recalcularTodo() tambien se
+    // comprueban las referencias circulares antes de evaluarlas.
     recalcularTodo();
+
+    emit celdaActualizada(hoja, fila, columna);
 }
 
 // APLICAR FORMATO A UNA CELDA
@@ -720,49 +706,68 @@ void LibroTrabajo::reconstruirDependencias()
 
 void LibroTrabajo::recalcularTodo()
 {
-    NodoHoja* nodo = cabeza;
+    // Una formula puede depender de otra que esta MAS ABAJO o a la derecha
+    // (p. ej. A1 "=B1*2" con B1 "=3+4"). Una sola pasada fila por fila
+    // evaluaria A1 con el valor VIEJO de B1. Por eso se repite hasta que
+    // ningun resultado cambie (tope de pasadas = cadena de dependencias
+    // mas larga que se soporta).
+    const int MAX_PASADAS = 100;
+    bool huboCambios = true;
 
-    while (nodo != nullptr) {
+    for (int pasada = 0; pasada < MAX_PASADAS && huboCambios; pasada++) {
 
-        HojaCalculo* hoja = nodo->hoja;
+        huboCambios = false;
 
-        for (int f = 0; f < hoja->filas(); f++) {
+        NodoHoja* nodo = cabeza;
 
-            for (int c = 0; c < hoja->columnas(); c++) {
+        while (nodo != nullptr) {
 
-                Celda* celda = hoja->celda(f, c);
+            HojaCalculo* hoja = nodo->hoja;
 
-                if (celda == nullptr ||
-                    celda->tipo() != TipoContenido::Formula) {
-                    continue;
+            for (int f = 0; f < hoja->filas(); f++) {
+
+                for (int c = 0; c < hoja->columnas(); c++) {
+
+                    Celda* celda = hoja->celda(f, c);
+
+                    if (celda == nullptr ||
+                        celda->tipo() != TipoContenido::Formula) {
+                        continue;
+                    }
+
+                    const QString antes = celda->textoMostrado();
+
+                    // Evitar evaluar una formula que dependa de si misma,
+                    // directa o indirectamente.
+                    if (motor->creaReferenciaCircular(
+                            celda->contenidoCrudo(), hoja, f, c, this)) {
+                        celda->establecerError(CodigoError::Ref);
+                    } else {
+                        ResultadoEvaluacion resultado =
+                            motor->evaluar(
+                                celda->contenidoCrudo(),
+                                hoja,
+                                this);
+
+                        if (resultado.error != CodigoError::Ninguno) {
+                            celda->establecerError(resultado.error);
+                        } else if (resultado.esTexto) {
+                            celda->establecerResultadoTexto(resultado.texto);
+                        } else {
+                            celda->establecerResultadoNumero(resultado.numero);
+                        }
+                    }
+
+                    if (celda->textoMostrado() != antes) {
+                        huboCambios = true;
+                    }
+
+                    emit celdaActualizada(hoja, f, c);
                 }
-
-                ResultadoEvaluacion resultado =
-                    motor->evaluar(
-                        celda->contenidoCrudo(),
-                        hoja,
-                        this);
-
-                if (resultado.error != CodigoError::Ninguno) {
-
-                    celda->establecerError(resultado.error);
-
-                } else if (resultado.esTexto) {
-
-                    celda->establecerResultadoTexto(
-                        resultado.texto);
-
-                } else {
-
-                    celda->establecerResultadoNumero(
-                        resultado.numero);
-                }
-
-                emit celdaActualizada(hoja, f, c);
             }
-        }
 
-        nodo = nodo->siguiente;
+            nodo = nodo->siguiente;
+        }
     }
 }
 

@@ -60,6 +60,11 @@ private:
     void crearMenuPrincipal();
     void aplicarEstilo();
     void crearLibroVisual();
+    QTableWidget* crearTablaDeHoja(HojaCalculo* hoja);
+    void refrescarCelda(QTableWidget* tablaHoja, HojaCalculo* hoja, int fila, int columna);
+    void refrescarHoja(QTableWidget* tablaHoja, HojaCalculo* hoja);
+    HojaCalculo* hojaDeTabla(const QTableWidget* tablaHoja) const;
+    QTableWidget* tablaDeHoja(const HojaCalculo* hoja) const;
 };
 
 #endif // VENTANAPRINCIPAL_H

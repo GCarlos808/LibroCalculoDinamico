@@ -753,43 +753,75 @@ ResultadoEvaluacion EvaluadorFormulas::evaluarPostfijo(NodoToken* tokensPostfijo
 }
 
 // ---- Dependencias --------------------------------------------------------
+
 NodoRef* EvaluadorFormulas::extraerReferencias(const QString& formula,
                                                HojaCalculo* hojaActual,
                                                LibroTrabajo* libro)
 {
+    if (hojaActual == nullptr)
+        return nullptr;
+
     CodigoError error = CodigoError::Ninguno;
     NodoToken* tokens = tokenizar(formula, error);
-    if (tokens == nullptr) return nullptr;
+
+    if (tokens == nullptr)
+        return nullptr;
 
     NodoRef* cab = nullptr;
     NodoRef* fin = nullptr;
 
     for (NodoToken* t = tokens; t != nullptr; t = t->siguiente) {
-        if (t->tipo != TipoToken::Referencia && t->tipo != TipoToken::Rango) continue;
+
+        if (t->tipo != TipoToken::Referencia &&
+            t->tipo != TipoToken::Rango)
+            continue;
 
         QString nombreHoja, ref;
         separarHoja(t->texto, nombreHoja, ref);
-        HojaCalculo* hoja = buscarHojaPorNombre(nombreHoja, hojaActual, libro);
-        if (hoja == nullptr) continue;
+
+        HojaCalculo* hoja =
+            buscarHojaPorNombre(nombreHoja, hojaActual, libro);
+
+        if (hoja == nullptr)
+            continue;
 
         Rango r;
+
         if (t->tipo == TipoToken::Rango) {
-            if (!Coordenadas::parsearRango(ref, r)) continue;
-        } else {
+            if (!Coordenadas::parsearRango(ref, r))
+                continue;
+        }
+        else {
             int f, c;
-            if (!Coordenadas::parsearCelda(ref, f, c)) continue;
+
+            if (!Coordenadas::parsearCelda(ref, f, c))
+                continue;
+
             r = Rango(f, c, f, c);
         }
 
-        int ultimaFila = (r.fila2 < hoja->filas() - 1) ? r.fila2 : hoja->filas() - 1;
-        int ultimaCol  = (r.columna2 < hoja->columnas() - 1) ? r.columna2 : hoja->columnas() - 1;
+        // Si cualquier extremo está fuera de la hoja,
+        // la referencia no se agrega.
+        if (!hoja->coordenadaValida(r.fila1, r.columna1) ||
+            !hoja->coordenadaValida(r.fila2, r.columna2))
+            continue;
 
-        for (int f = r.fila1; f <= ultimaFila; f++) {
-            for (int c = r.columna1; c <= ultimaCol; c++) {
+        for (int f = r.fila1; f <= r.fila2; f++) {
+            for (int c = r.columna1; c <= r.columna2; c++) {
+
                 NodoRef* nuevo = new NodoRef(hoja, f, c);
-                if (estaEnLista(cab, nuevo)) { delete nuevo; continue; }
-                if (fin == nullptr) cab = fin = nuevo;
-                else { fin->siguiente = nuevo; fin = nuevo; }
+
+                if (estaEnLista(cab, nuevo)) {
+                    delete nuevo;
+                    continue;
+                }
+
+                if (fin == nullptr)
+                    cab = fin = nuevo;
+                else {
+                    fin->siguiente = nuevo;
+                    fin = nuevo;
+                }
             }
         }
     }
@@ -797,6 +829,7 @@ NodoRef* EvaluadorFormulas::extraerReferencias(const QString& formula,
     liberarListaTokens(tokens);
     return cab;
 }
+
 
 bool EvaluadorFormulas::creaReferenciaCircular(const QString& formula, HojaCalculo* hoja,
                                                int fila, int columna, LibroTrabajo* libro)

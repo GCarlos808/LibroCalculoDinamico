@@ -107,7 +107,9 @@ QString Celda::textoMostrado() const{
         return textoResultado;
     }
 
-    return QString::number(valor);
+    // 'g' con 15 cifras: 1000000 se ve "1000000" (con el default de 6 cifras
+    // saldria "1e+06") y 0.1+0.2 se ve "0.3".
+    return QString::number(valor, 'g', 15);
 }
 
 EstiloCelda& Celda::estilo(){

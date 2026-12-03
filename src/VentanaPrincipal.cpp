@@ -18,6 +18,16 @@
 #include <QHeaderView>
 #include <QWidget>
 #include <QAbstractItemView>
+#include <QStyledItemDelegate>
+#include <QModelIndex>
+#include <QSignalBlocker>
+#include <QStringList>
+#include <functional>
+
+#include "Celda.h"
+#include "Coordenadas.h"
+#include "HojaCalculo.h"
+#include "LibroTrabajo.h"
 
 namespace {
 
@@ -28,6 +38,29 @@ QString pedirArchivo(QWidget* padre, bool guardar, const QString& titulo,
         return QFileDialog::getSaveFileName(padre, titulo, sugerido, filtro);
     return QFileDialog::getOpenFileName(padre, titulo, sugerido, filtro);
 }
+
+// Al editar una celda (doble clic / F2) el editor debe mostrar lo que el usuario
+// ESCRIBIO ("=A1+B1"), no el resultado que se ve en la celda ("7").
+class DelegadoContenido : public QStyledItemDelegate {
+public:
+    typedef std::function<QString(int, int)> ObtenerCrudo;
+
+    DelegadoContenido(ObtenerCrudo obtener, QObject* padre)
+        : QStyledItemDelegate(padre), obtenerCrudo(obtener) {}
+
+    void setEditorData(QWidget* editor, const QModelIndex& indice) const override
+    {
+        QLineEdit* linea = qobject_cast<QLineEdit*>(editor);
+        if (linea == nullptr) {
+            QStyledItemDelegate::setEditorData(editor, indice);
+            return;
+        }
+        linea->setText(obtenerCrudo(indice.row(), indice.column()));
+    }
+
+private:
+    ObtenerCrudo obtenerCrudo;
+};
 
 } // namespace
 
@@ -178,72 +211,100 @@ void VentanaPrincipal::aplicarEstilo()
     setStyleSheet(QString::fromUtf8(archivo.readAll()));
 }
 
-void VentanaPrincipal::alCambiarCelda(int, int) {}
+// El usuario termino de editar una celda de la cuadricula: el texto va al
+// LibroTrabajo (que clasifica, evalua las formulas y recalcula las dependientes)
+// y la celda vuelve a mostrar el RESULTADO.
+void VentanaPrincipal::alCambiarCelda(int fila, int columna)
+{
+    QTableWidget* origen = qobject_cast<QTableWidget*>(sender());
+    if (origen == nullptr)
+        origen = tabla;
 
-void VentanaPrincipal::alSeleccionarCelda() {}
+    HojaCalculo* hoja = hojaDeTabla(origen);
+    if (libro == nullptr || hoja == nullptr)
+        return;
 
-void VentanaPrincipal::alConfirmarBarraFormulas() {}
+    QTableWidgetItem* item = origen->item(fila, columna);
+    const QString texto = (item != nullptr) ? item->text() : QString();
 
+    libro->establecerContenidoCelda(hoja, fila, columna, texto);
+
+    // Si el contenido no cambio, el libro no avisa: se refresca igual para que
+    // la celda no se quede mostrando la formula en vez del resultado.
+    refrescarCelda(origen, hoja, fila, columna);
+
+    if (origen == tabla)
+        alSeleccionarCelda();
+
+    statusBar()->showMessage("Celda " + Coordenadas::textoCelda(fila, columna) + " actualizada");
+}
+
+// Cambio la celda activa: se actualiza el indicador (A1) y la barra de formulas
+// con el contenido CRUDO de la celda.
+void VentanaPrincipal::alSeleccionarCelda()
+{
+    if (tabla == nullptr || indicadorCelda == nullptr || barraFormulas == nullptr)
+        return;
+
+    const int fila = tabla->currentRow();
+    const int columna = tabla->currentColumn();
+    if (fila < 0 || columna < 0)
+        return;
+
+    indicadorCelda->setText(Coordenadas::textoCelda(fila, columna));
+
+    HojaCalculo* hoja = hojaDeTabla(tabla);
+    const Celda* celda = (hoja != nullptr) ? hoja->celda(fila, columna) : nullptr;
+    barraFormulas->setText(celda != nullptr ? celda->contenidoCrudo() : QString());
+}
+
+// Enter en la barra de formulas: aplica el texto a la celda activa.
+void VentanaPrincipal::alConfirmarBarraFormulas()
+{
+    if (libro == nullptr || tabla == nullptr || barraFormulas == nullptr)
+        return;
+
+    HojaCalculo* hoja = hojaDeTabla(tabla);
+    const int fila = tabla->currentRow();
+    const int columna = tabla->currentColumn();
+    if (hoja == nullptr || fila < 0 || columna < 0)
+        return;
+
+    libro->establecerContenidoCelda(hoja, fila, columna, barraFormulas->text());
+    refrescarCelda(tabla, hoja, fila, columna);
+    tabla->setFocus();
+}
 
 void VentanaPrincipal::alCambiarPestana(int indice)
 {
     if (pestanas == nullptr || indice < 0)
         return;
 
-    tabla = qobject_cast<QTableWidget*>(
-        pestanas->widget(indice));
+    tabla = qobject_cast<QTableWidget*>(pestanas->widget(indice));
 
-    if (tabla != nullptr) {
-        statusBar()->showMessage(
-            pestanas->tabText(indice));
-    }
+    HojaCalculo* hoja = hojaDeTabla(tabla);
+    if (libro != nullptr && hoja != nullptr)
+        libro->establecerHojaActiva(hoja);
+
+    alSeleccionarCelda();
+    statusBar()->showMessage(pestanas->tabText(indice));
 }
-
-
 
 void VentanaPrincipal::alAgregarHoja()
 {
-    if (pestanas == nullptr) {
+    if (libro == nullptr || pestanas == nullptr) {
         alNuevoLibro();
         return;
     }
 
-    int numero = pestanas->count() + 1;
+    HojaCalculo* hoja = libro->agregarHoja();
+    if (hoja == nullptr)
+        return;
 
-    QTableWidget* nuevaTabla =
-        new QTableWidget(100, 26);
+    const int indice = pestanas->addTab(crearTablaDeHoja(hoja), hoja->nombre());
+    pestanas->setCurrentIndex(indice);
 
-    QStringList columnas;
-
-    for (int i = 0; i < 26; i++) {
-        columnas << QString(QChar('A' + i));
-    }
-
-    nuevaTabla->setHorizontalHeaderLabels(columnas);
-
-    QStringList filas;
-
-    for (int i = 1; i <= 100; i++) {
-        filas << QString::number(i);
-    }
-
-    nuevaTabla->setVerticalHeaderLabels(filas);
-
-    nuevaTabla->horizontalHeader()->setSectionResizeMode(
-        QHeaderView::Stretch);
-
-    nuevaTabla->setEditTriggers(
-        QAbstractItemView::DoubleClicked |
-        QAbstractItemView::EditKeyPressed |
-        QAbstractItemView::AnyKeyPressed);
-
-    pestanas->addTab(
-        nuevaTabla,
-        "Hoja " + QString::number(numero));
-
-    pestanas->setCurrentWidget(nuevaTabla);
-
-    statusBar()->showMessage("Nueva hoja creada");
+    statusBar()->showMessage("Nueva hoja creada: " + hoja->nombre());
 }
 
 
@@ -251,12 +312,32 @@ void VentanaPrincipal::alActualizarBarraEstado() {}
 
 void VentanaPrincipal::alDeshacer()
 {
-    statusBar()->showMessage("Deshacer: se conecta con el historial del libro.");
+    if (libro == nullptr) {
+        statusBar()->showMessage("Crea un libro primero (Archivo -> Nuevo libro).");
+        return;
+    }
+
+    if (libro->deshacer()) {
+        alSeleccionarCelda();
+        statusBar()->showMessage("Deshacer");
+    } else {
+        statusBar()->showMessage("No hay nada que deshacer.");
+    }
 }
 
 void VentanaPrincipal::alRehacer()
 {
-    statusBar()->showMessage("Rehacer: se conecta con el historial del libro.");
+    if (libro == nullptr) {
+        statusBar()->showMessage("Crea un libro primero (Archivo -> Nuevo libro).");
+        return;
+    }
+
+    if (libro->rehacer()) {
+        alSeleccionarCelda();
+        statusBar()->showMessage("Rehacer");
+    } else {
+        statusBar()->showMessage("No hay nada que rehacer.");
+    }
 }
 
 
@@ -330,11 +411,119 @@ void VentanaPrincipal::alExportarCSV()
 }
 
 
+HojaCalculo* VentanaPrincipal::hojaDeTabla(const QTableWidget* tablaHoja) const
+{
+    if (libro == nullptr || tablaHoja == nullptr)
+        return nullptr;
+    return libro->buscarPorId(tablaHoja->property("idHoja").toInt());
+}
+
+QTableWidget* VentanaPrincipal::tablaDeHoja(const HojaCalculo* hoja) const
+{
+    if (pestanas == nullptr || hoja == nullptr)
+        return nullptr;
+
+    for (int i = 0; i < pestanas->count(); ++i) {
+        QTableWidget* candidata = qobject_cast<QTableWidget*>(pestanas->widget(i));
+        if (candidata != nullptr && candidata->property("idHoja").toInt() == hoja->id())
+            return candidata;
+    }
+    return nullptr;
+}
+
+// Muestra en la cuadricula el RESULTADO de la celda del modelo.
+void VentanaPrincipal::refrescarCelda(QTableWidget* tablaHoja, HojaCalculo* hoja, int fila, int columna)
+{
+    if (tablaHoja == nullptr || hoja == nullptr)
+        return;
+
+    const Celda* celda = hoja->celda(fila, columna);
+    if (celda == nullptr)
+        return;
+
+    // Sin esto, setText() dispararia cellChanged y se re-evaluaria en bucle.
+    const QSignalBlocker bloqueo(tablaHoja);
+
+    QTableWidgetItem* item = tablaHoja->item(fila, columna);
+    if (item == nullptr) {
+        item = new QTableWidgetItem();
+        tablaHoja->setItem(fila, columna, item);
+    }
+
+    item->setText(celda->textoMostrado());
+
+    if (celda->esNumerica())
+        item->setTextAlignment(Qt::AlignRight | Qt::AlignVCenter);
+    else
+        item->setTextAlignment(Qt::AlignLeft | Qt::AlignVCenter);
+}
+
+void VentanaPrincipal::refrescarHoja(QTableWidget* tablaHoja, HojaCalculo* hoja)
+{
+    if (tablaHoja == nullptr || hoja == nullptr)
+        return;
+
+    for (int f = 0; f < hoja->filas(); ++f)
+        for (int c = 0; c < hoja->columnas(); ++c)
+            refrescarCelda(tablaHoja, hoja, f, c);
+}
+
+// Una cuadricula del tamano EXACTO de la hoja del modelo (si la tabla fuera mas
+// grande, las celdas sobrantes no existirian en el libro y nunca se evaluarian).
+QTableWidget* VentanaPrincipal::crearTablaDeHoja(HojaCalculo* hoja)
+{
+    QTableWidget* nueva = new QTableWidget(hoja->filas(), hoja->columnas());
+    nueva->setProperty("idHoja", hoja->id());
+
+    QStringList columnas;
+    for (int c = 0; c < hoja->columnas(); ++c)
+        columnas << Coordenadas::indiceAColumna(c);
+    nueva->setHorizontalHeaderLabels(columnas);
+
+    nueva->horizontalHeader()->setDefaultSectionSize(90);
+    nueva->verticalHeader()->setDefaultSectionSize(25);
+
+    nueva->setSelectionBehavior(QAbstractItemView::SelectItems);
+    nueva->setSelectionMode(QAbstractItemView::ExtendedSelection);
+    nueva->setEditTriggers(QAbstractItemView::DoubleClicked |
+                           QAbstractItemView::EditKeyPressed |
+                           QAbstractItemView::AnyKeyPressed);
+
+    nueva->setItemDelegate(new DelegadoContenido(
+        [this, nueva](int fila, int columna) -> QString {
+            HojaCalculo* h = hojaDeTabla(nueva);
+            const Celda* celda = (h != nullptr) ? h->celda(fila, columna) : nullptr;
+            return (celda != nullptr) ? celda->contenidoCrudo() : QString();
+        },
+        nueva));
+
+    refrescarHoja(nueva, hoja);
+
+    connect(nueva, &QTableWidget::cellChanged,
+            this, &VentanaPrincipal::alCambiarCelda);
+    connect(nueva, &QTableWidget::currentCellChanged,
+            this, [this](int, int, int, int) { alSeleccionarCelda(); });
+
+    return nueva;
+}
+
 void VentanaPrincipal::crearLibroVisual()
 {
+    // El modelo (LibroTrabajo) se crea una sola vez; "Nuevo libro" lo reinicia.
+    if (libro == nullptr) {
+        libro = new LibroTrabajo(this);
+
+        // Cada vez que el motor recalcula una celda, la cuadricula la repinta.
+        connect(libro, &LibroTrabajo::celdaActualizada,
+                this, [this](HojaCalculo* hoja, int fila, int columna) {
+                    refrescarCelda(tablaDeHoja(hoja), hoja, fila, columna);
+                });
+    } else {
+        libro->reiniciar();
+    }
+
     // Widget principal del libro.
     QWidget* contenedor = new QWidget(this);
-
     QVBoxLayout* layout = new QVBoxLayout(contenedor);
 
     // Barra de formulas.
@@ -347,125 +536,23 @@ void VentanaPrincipal::crearLibroVisual()
 
     barra->addWidget(indicadorCelda);
     barra->addWidget(barraFormulas);
-
     layout->addLayout(barra);
 
-    // Pestañas de las hojas.
+    // Pestanas: una por hoja del libro.
     pestanas = new QTabWidget(contenedor);
-
     layout->addWidget(pestanas);
 
-    // Crear primera hoja.
-    QTableWidget* nuevaTabla = new QTableWidget(100, 26);
+    for (const NodoHoja* nodo = libro->primerNodo(); nodo != nullptr; nodo = nodo->siguiente)
+        pestanas->addTab(crearTablaDeHoja(nodo->hoja), nodo->hoja->nombre());
 
-    QStringList columnas;
+    tabla = qobject_cast<QTableWidget*>(pestanas->currentWidget());
 
-    for (int i = 0; i < 26; i++) {
-        columnas << QString(QChar('A' + i));
-    }
-
-    nuevaTabla->setHorizontalHeaderLabels(columnas);
-
-    nuevaTabla->setVerticalHeaderLabels(
-        [&]() {
-            QStringList filas;
-
-            for (int i = 1; i <= 100; i++) {
-                filas << QString::number(i);
-            }
-
-            return filas;
-        }()
-        );
-
-    nuevaTabla->horizontalHeader()->setSectionResizeMode(
-        QHeaderView::Stretch);
-
-    nuevaTabla->verticalHeader()->setDefaultSectionSize(25);
-
-    nuevaTabla->setSelectionBehavior(
-        QAbstractItemView::SelectItems);
-
-    nuevaTabla->setSelectionMode(
-        QAbstractItemView::ExtendedSelection);
-
-    nuevaTabla->setEditTriggers(
-        QAbstractItemView::DoubleClicked |
-        QAbstractItemView::EditKeyPressed |
-        QAbstractItemView::AnyKeyPressed);
-
-    pestanas->addTab(nuevaTabla, "Hoja 1");
-
-    tabla = nuevaTabla;
-
-    // Detectar cambios en las celdas.
-    connect(nuevaTabla, &QTableWidget::cellChanged,
-            this, [this](int fila, int columna) {
-
-                QString nombreColumna =
-                    QString(QChar('A' + columna));
-
-                indicadorCelda->setText(
-                    nombreColumna + QString::number(fila + 1));
-
-                statusBar()->showMessage(
-                    "Celda modificada: " +
-                    nombreColumna + QString::number(fila + 1));
-            });
-
-    // Detectar cambio de pestaña.
     connect(pestanas, &QTabWidget::currentChanged,
             this, &VentanaPrincipal::alCambiarPestana);
-
-    // Seleccionar una celda.
-    connect(nuevaTabla, &QTableWidget::currentCellChanged,
-            this, [this](int fila, int columna, int, int) {
-
-                if (fila < 0 || columna < 0)
-                    return;
-
-                QString nombreColumna =
-                    QString(QChar('A' + columna));
-
-                indicadorCelda->setText(
-                    nombreColumna + QString::number(fila + 1));
-
-                QTableWidgetItem* item =
-                    tabla->item(fila, columna);
-
-                if (item != nullptr) {
-                    barraFormulas->setText(item->text());
-                } else {
-                    barraFormulas->clear();
-                }
-            });
-
-    // Actualizar contenido desde la barra de formulas.
     connect(barraFormulas, &QLineEdit::returnPressed,
-            this, [this]() {
+            this, &VentanaPrincipal::alConfirmarBarraFormulas);
 
-                if (tabla == nullptr)
-                    return;
-
-                int fila = tabla->currentRow();
-                int columna = tabla->currentColumn();
-
-                if (fila < 0 || columna < 0)
-                    return;
-
-                QTableWidgetItem* item =
-                    tabla->item(fila, columna);
-
-                if (item == nullptr) {
-                    item = new QTableWidgetItem();
-                    tabla->setItem(fila, columna, item);
-                }
-
-                item->setText(barraFormulas->text());
-
-                tabla->setFocus();
-            });
-
+    // Reemplaza la portada (o el libro anterior); Qt libera el widget viejo.
     setCentralWidget(contenedor);
 }
 
