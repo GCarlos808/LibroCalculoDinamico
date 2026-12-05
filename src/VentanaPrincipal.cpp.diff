@@ -1,0 +1,129 @@
+--- orig/VentanaPrincipal.cpp	2026-12-03 06:42:20.690212371 +0000
++++ src/VentanaPrincipal.cpp	2026-12-03 06:42:20.749471615 +0000
+@@ -31,14 +31,6 @@
+ 
+ namespace {
+ 
+-QString pedirArchivo(QWidget* padre, bool guardar, const QString& titulo,
+-                     const QString& filtro, const QString& sugerido)
+-{
+-    if (guardar)
+-        return QFileDialog::getSaveFileName(padre, titulo, sugerido, filtro);
+-    return QFileDialog::getOpenFileName(padre, titulo, sugerido, filtro);
+-}
+-
+ // Al editar una celda (doble clic / F2) el editor debe mostrar lo que el usuario
+ // ESCRIBIO ("=A1+B1"), no el resultado que se ve en la celda ("7").
+ class DelegadoContenido : public QStyledItemDelegate {
+@@ -353,64 +345,6 @@
+ }
+ 
+ 
+-void VentanaPrincipal::alAbrirXls3()
+-{
+-    const QString ruta = pedirArchivo(
+-        this, false, "Abrir libro",
+-        "Libro de cálculo (*.xls3);;Todos los archivos (*)",
+-        rutaActual);
+-    if (ruta.isEmpty())
+-        return;
+-
+-    rutaActual = ruta;
+-    statusBar()->showMessage("Archivo elegido: " + ruta + "  ·  la carga la hace el módulo de archivos");
+-}
+-
+-void VentanaPrincipal::alGuardarXls3()
+-{
+-    if (rutaActual.isEmpty()) {
+-        alGuardarComo();
+-        return;
+-    }
+-    statusBar()->showMessage("Guardar en " + rutaActual + "  ·  la escritura la hace el módulo de archivos");
+-}
+-
+-void VentanaPrincipal::alGuardarComo()
+-{
+-    const QString ruta = pedirArchivo(
+-        this, true, "Guardar libro",
+-        "Libro de cálculo (*.xls3)",
+-        rutaActual.isEmpty() ? QString("libro.xls3") : rutaActual);
+-    if (ruta.isEmpty())
+-        return;
+-
+-    rutaActual = ruta;
+-    statusBar()->showMessage("Se guardará en " + ruta + "  ·  la escritura la hace el módulo de archivos");
+-}
+-
+-void VentanaPrincipal::alImportarCSV()
+-{
+-    const QString ruta = pedirArchivo(
+-        this, false, "Importar CSV",
+-        "CSV (*.csv);;Todos los archivos (*)",
+-        QString());
+-    if (ruta.isEmpty())
+-        return;
+-    statusBar()->showMessage("CSV elegido: " + ruta + "  ·  la importación la hace el módulo de archivos");
+-}
+-
+-void VentanaPrincipal::alExportarCSV()
+-{
+-    const QString ruta = pedirArchivo(
+-        this, true, "Exportar CSV",
+-        "CSV (*.csv)",
+-        QString("hoja.csv"));
+-    if (ruta.isEmpty())
+-        return;
+-    statusBar()->showMessage("CSV de salida: " + ruta + "  ·  la exportación la hace el módulo de archivos");
+-}
+-
+-
+ HojaCalculo* VentanaPrincipal::hojaDeTabla(const QTableWidget* tablaHoja) const
+ {
+     if (libro == nullptr || tablaHoja == nullptr)
+@@ -522,6 +456,14 @@
+         libro->reiniciar();
+     }
+ 
++    construirVistaDelLibro();
++}
++
++// Arma la vista (barra de formulas + pestanas) con el LibroTrabajo ACTUAL, sin
++// reiniciarlo. Sirve tanto para "Nuevo libro" como para abrir un archivo o
++// importar un CSV.
++void VentanaPrincipal::construirVistaDelLibro()
++{
+     // Widget principal del libro.
+     QWidget* contenedor = new QWidget(this);
+     QVBoxLayout* layout = new QVBoxLayout(contenedor);
+@@ -554,30 +496,6 @@
+ 
+     // Reemplaza la portada (o el libro anterior); Qt libera el widget viejo.
+     setCentralWidget(contenedor);
+-}
+-
+-
+-void VentanaPrincipal::alOrdenarAscendente()
+-{
+-    statusBar()->showMessage("Ordenar A-Z: se aplica al rango cuando exista la cuadrícula.");
+-}
+-
+-void VentanaPrincipal::alOrdenarDescendente()
+-{
+-    statusBar()->showMessage("Ordenar Z-A: se aplica al rango cuando exista la cuadrícula.");
+-}
+ 
+-void VentanaPrincipal::alBuscarReemplazar()
+-{
+-    statusBar()->showMessage("Buscar y reemplazar: el cuadro se agrega con la cuadrícula.");
+-}
+-
+-void VentanaPrincipal::alGraficarBarras()
+-{
+-    statusBar()->showMessage("Gráfico de barras: se conecta cuando haya un rango seleccionado.");
+-}
+-
+-void VentanaPrincipal::alGraficarPastel()
+-{
+-    statusBar()->showMessage("Gráfico de pastel: se conecta cuando haya un rango seleccionado.");
++    limpiarGrafico();   // un grafico viejo ya no corresponde a este libro
+ }

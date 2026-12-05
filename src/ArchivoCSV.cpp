@@ -3,6 +3,7 @@
 #include "Celda.h"
 #include "HojaCalculo.h"
 #include "LibroTrabajo.h"
+#include "PilaHistorial.h"
 #include "RutaArchivo.h"
 #include "Tipos.h"
 
@@ -27,8 +28,9 @@ bool ArchivoCSV::fallo(const QString& motivo)
     return false;
 }
 
+// ---------------------------------------------------------------------
 //  Utilidades
-
+// ---------------------------------------------------------------------
 QString ArchivoCSV::escaparCampo(const QString& texto, char separador)
 {
     const QChar sep = QLatin1Char(separador);
@@ -81,7 +83,7 @@ char ArchivoCSV::detectarSeparador(const std::string& datos, size_t inicio)
     const bool validoCo = primeraCo > 0 && consistenteCo;
     if (validoPC && !validoCo) return ';';
     if (validoCo && !validoPC) return ',';
-    if (validoPC && validoCo)  return ';'; // ambos consistentes: las comas suelen ser decimales
+    if (validoPC && validoCo)  return ';';     // ambos consistentes: las comas suelen ser decimales
     if (primeraPC > 0) return ';';
     if (primeraCo > 0) return ',';
     return ';';
@@ -132,7 +134,9 @@ QString ArchivoCSV::normalizarDecimal(const QString& texto)
     return convertido;
 }
 
+// ---------------------------------------------------------------------
 //  EXPORTAR
+// ---------------------------------------------------------------------
 bool ArchivoCSV::exportar(const QString& ruta, const HojaCalculo* hoja, char separador)
 {
     mensajeError.clear();
@@ -196,7 +200,9 @@ bool ArchivoCSV::exportar(const QString& ruta, const HojaCalculo* hoja, char sep
     return true;
 }
 
+// ---------------------------------------------------------------------
 //  IMPORTAR
+// ---------------------------------------------------------------------
 bool ArchivoCSV::importar(const QString& ruta, LibroTrabajo* libro, HojaCalculo* hoja, char separador)
 {
     mensajeError.clear();
@@ -206,7 +212,7 @@ bool ArchivoCSV::importar(const QString& ruta, LibroTrabajo* libro, HojaCalculo*
     if (separador != 0 && separador != ';' && separador != ',')
         return fallo(QStringLiteral("Separador no válido (use ';' o ',')."));
 
-    // Leer todo el archivo
+    // ---- Leer todo el archivo ------------------------------------------
     std::string datos;
     {
         std::ifstream entrada(RutaArchivo::desdeQString(ruta), std::ios::binary);
@@ -227,7 +233,7 @@ bool ArchivoCSV::importar(const QString& ruta, LibroTrabajo* libro, HojaCalculo*
     const bool utf8 = esUtf8Valido(datos);
     if (separador == 0) separador = detectarSeparador(datos, inicio);
 
-    // Pasada 1: validar y medir (la hoja NO se toca)
+    // ---- Pasada 1: validar y medir (la hoja NO se toca) ------------------
     int filasLeidas = 0, columnasLeidas = 0;
     if (!recorrer(datos, inicio, separador, utf8, nullptr, nullptr, 0, 0, filasLeidas, columnasLeidas))
         return false;
@@ -237,7 +243,7 @@ bool ArchivoCSV::importar(const QString& ruta, LibroTrabajo* libro, HojaCalculo*
     int filasUsar    = std::min(filasLeidas, Config::MAX_FILAS);
     int columnasUsar = std::min(columnasLeidas, Config::MAX_COLUMNAS);
 
-    // Crecer la hoja si hace falta
+    // ---- Crecer la hoja si hace falta -------------------------------------
     while (hoja->filas() < filasUsar && libro->insertarFila(hoja, hoja->filas())) {}
     while (hoja->columnas() < columnasUsar && libro->insertarColumna(hoja, hoja->columnas())) {}
     filasUsar    = std::min(filasUsar, hoja->filas());
@@ -248,25 +254,34 @@ bool ArchivoCSV::importar(const QString& ruta, LibroTrabajo* libro, HojaCalculo*
                                       "Se descartó lo que excede.")
                            .arg(filasLeidas).arg(columnasLeidas).arg(filasUsar).arg(columnasUsar);
 
-    // Pasada 2: aplicar (un solo grupo de acciones)
-    libro->iniciarGrupoAcciones(QStringLiteral("Importar CSV"));
-
-    for (int f = 0; f < hoja->filas(); ++f) // la importacion REEMPLAZA el contenido
+    // ---- Pasada 2: aplicar ----------------------------------------------------
+    // La importacion NO entra al historial: son miles de ediciones y el historial
+    // guarda solo las ultimas LIMITE_HISTORIAL, asi que un Ctrl+Z revertiria apenas
+    // un pedazo. En su lugar se LIMPIA el historial (las acciones viejas apuntarian
+    // a datos que ya no existen). La interfaz avisa al usuario antes de importar.
+    // Escritura MASIVA: directo en las celdas y UN solo recalculo al final
+    // (pasar por establecerContenidoCelda() recalcula todo el libro en cada celda).
+    for (int f = 0; f < hoja->filas(); ++f)            // la importacion REEMPLAZA el contenido
         for (int c = 0; c < hoja->columnas(); ++c) {
-            const Celda* celda = hoja->celda(f, c);
+            Celda* celda = hoja->celda(f, c);
             if (celda != nullptr && !celda->contenidoCrudo().isEmpty())
-                libro->establecerContenidoCelda(hoja, f, c, QString(), true);
+                celda->establecerContenido(QString());
         }
 
     int f2 = 0, c2 = 0;
     const bool ok = recorrer(datos, inicio, separador, utf8, libro, hoja,
                              filasUsar, columnasUsar, f2, c2);
 
-    libro->finalizarGrupoAcciones();
+    libro->reconstruirDependencias();
+    libro->recalcularTodo();
+    if (libro->historial() != nullptr)
+        libro->historial()->limpiar();
     return ok;
 }
 
+// ---------------------------------------------------------------------
 //  Maquina de estados RFC 4180
+// ---------------------------------------------------------------------
 bool ArchivoCSV::recorrer(const std::string& datos, size_t inicio, char separador, bool utf8,
                           LibroTrabajo* libro, HojaCalculo* hoja,
                           int limiteFilas, int limiteColumnas,
@@ -275,14 +290,14 @@ bool ArchivoCSV::recorrer(const std::string& datos, size_t inicio, char separado
     const bool aplicar = (libro != nullptr && hoja != nullptr);
     std::string campo;
     bool entreComillas = false;
-    bool inicioCampo   = true;
+    bool inicioCampo   = true;     // true justo despues de un separador o salto de linea
     int  fila = 0, columna = 0, maxColumnas = 0;
 
     auto cerrarCampo = [&]() {
         if (aplicar && fila < limiteFilas && columna < limiteColumnas && !campo.empty()) {
             QString texto = decodificar(campo, utf8);
             if (separador == ';') texto = normalizarDecimal(texto);
-            libro->establecerContenidoCelda(hoja, fila, columna, texto, true);
+            hoja->celda(fila, columna)->establecerContenido(texto);
         }
         campo.clear();
         ++columna;

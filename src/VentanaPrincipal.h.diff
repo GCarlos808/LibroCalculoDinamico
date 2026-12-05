@@ -1,0 +1,28 @@
+--- orig/VentanaPrincipal.h	2026-12-03 06:42:19.978212329 +0000
++++ src/VentanaPrincipal.h	2026-12-03 06:42:20.748850038 +0000
+@@ -5,6 +5,7 @@
+ 
+ #include <QMainWindow>
+ #include <QString>
++#include "Tipos.h"
+ 
+ class QTabWidget;
+ class QLineEdit;
+@@ -60,6 +61,17 @@
+     void crearMenuPrincipal();
+     void aplicarEstilo();
+     void crearLibroVisual();
++    void construirVistaDelLibro();   // arma pestanas y barra de formulas con el libro ACTUAL
++
++    // --- Persona 5: archivos y herramientas (VentanaPrincipalArchivos.cpp) ---
++    bool abrirArchivo(const QString& ruta);
++    bool guardarEn(const QString& ruta);
++    bool importarCSVDesde(const QString& ruta, char separador);
++    bool exportarCSVA(const QString& ruta, char separador);
++    bool rangoSeleccionado(Rango& rango, bool& unaSolaCelda) const;
++    bool ordenarSeleccion(bool ascendente);
++    void graficar(bool pastel);
++    void limpiarGrafico();
+     QTableWidget* crearTablaDeHoja(HojaCalculo* hoja);
+     void refrescarCelda(QTableWidget* tablaHoja, HojaCalculo* hoja, int fila, int columna);
+     void refrescarHoja(QTableWidget* tablaHoja, HojaCalculo* hoja);
