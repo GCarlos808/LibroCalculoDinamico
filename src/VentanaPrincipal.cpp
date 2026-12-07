@@ -23,6 +23,7 @@
 #include <QSignalBlocker>
 #include <QStringList>
 #include <functional>
+#include <algorithm>
 
 #include "Celda.h"
 #include "Coordenadas.h"
@@ -30,14 +31,6 @@
 #include "LibroTrabajo.h"
 
 namespace {
-
-QString pedirArchivo(QWidget* padre, bool guardar, const QString& titulo,
-                     const QString& filtro, const QString& sugerido)
-{
-    if (guardar)
-        return QFileDialog::getSaveFileName(padre, titulo, sugerido, filtro);
-    return QFileDialog::getOpenFileName(padre, titulo, sugerido, filtro);
-}
 
 // Al editar una celda (doble clic / F2) el editor debe mostrar lo que el usuario
 // ESCRIBIO ("=A1+B1"), no el resultado que se ve en la celda ("7").
@@ -81,6 +74,7 @@ VentanaPrincipal::VentanaPrincipal(QWidget* parent)
     setMinimumSize(800, 500);
 
     crearMenuPrincipal();
+    crearCinta();
     aplicarEstilo();
 
     QLabel* portada = new QLabel(
@@ -256,6 +250,9 @@ void VentanaPrincipal::alSeleccionarCelda()
     HojaCalculo* hoja = hojaDeTabla(tabla);
     const Celda* celda = (hoja != nullptr) ? hoja->celda(fila, columna) : nullptr;
     barraFormulas->setText(celda != nullptr ? celda->contenidoCrudo() : QString());
+
+    if (cinta != nullptr)
+        cinta->mostrarEstilo(hoja->celda(fila, columna)->estilo());
 }
 
 // Enter en la barra de formulas: aplica el texto a la celda activa.
@@ -350,64 +347,6 @@ void VentanaPrincipal::alNuevoLibro()
     setWindowTitle("Libro de Cálculo Dinámico - Libro nuevo");
 
     statusBar()->showMessage("Libro nuevo creado correctamente");
-}
-
-
-void VentanaPrincipal::alAbrirXls3()
-{
-    const QString ruta = pedirArchivo(
-        this, false, "Abrir libro",
-        "Libro de cálculo (*.xls3);;Todos los archivos (*)",
-        rutaActual);
-    if (ruta.isEmpty())
-        return;
-
-    rutaActual = ruta;
-    statusBar()->showMessage("Archivo elegido: " + ruta + "  ·  la carga la hace el módulo de archivos");
-}
-
-void VentanaPrincipal::alGuardarXls3()
-{
-    if (rutaActual.isEmpty()) {
-        alGuardarComo();
-        return;
-    }
-    statusBar()->showMessage("Guardar en " + rutaActual + "  ·  la escritura la hace el módulo de archivos");
-}
-
-void VentanaPrincipal::alGuardarComo()
-{
-    const QString ruta = pedirArchivo(
-        this, true, "Guardar libro",
-        "Libro de cálculo (*.xls3)",
-        rutaActual.isEmpty() ? QString("libro.xls3") : rutaActual);
-    if (ruta.isEmpty())
-        return;
-
-    rutaActual = ruta;
-    statusBar()->showMessage("Se guardará en " + ruta + "  ·  la escritura la hace el módulo de archivos");
-}
-
-void VentanaPrincipal::alImportarCSV()
-{
-    const QString ruta = pedirArchivo(
-        this, false, "Importar CSV",
-        "CSV (*.csv);;Todos los archivos (*)",
-        QString());
-    if (ruta.isEmpty())
-        return;
-    statusBar()->showMessage("CSV elegido: " + ruta + "  ·  la importación la hace el módulo de archivos");
-}
-
-void VentanaPrincipal::alExportarCSV()
-{
-    const QString ruta = pedirArchivo(
-        this, true, "Exportar CSV",
-        "CSV (*.csv)",
-        QString("hoja.csv"));
-    if (ruta.isEmpty())
-        return;
-    statusBar()->showMessage("CSV de salida: " + ruta + "  ·  la exportación la hace el módulo de archivos");
 }
 
 
@@ -522,6 +461,14 @@ void VentanaPrincipal::crearLibroVisual()
         libro->reiniciar();
     }
 
+    construirVistaDelLibro();
+}
+
+// Arma la vista (barra de formulas + pestanas) con el LibroTrabajo ACTUAL, sin
+// reiniciarlo. Sirve tanto para "Nuevo libro" como para abrir un archivo o
+// importar un CSV.
+void VentanaPrincipal::construirVistaDelLibro()
+{
     // Widget principal del libro.
     QWidget* contenedor = new QWidget(this);
     QVBoxLayout* layout = new QVBoxLayout(contenedor);
@@ -554,30 +501,126 @@ void VentanaPrincipal::crearLibroVisual()
 
     // Reemplaza la portada (o el libro anterior); Qt libera el widget viejo.
     setCentralWidget(contenedor);
+
+    limpiarGrafico();   // un grafico viejo ya no corresponde a este libro
 }
 
 
-void VentanaPrincipal::alOrdenarAscendente()
+void VentanaPrincipal::crearCinta()
 {
-    statusBar()->showMessage("Ordenar A-Z: se aplica al rango cuando exista la cuadrícula.");
+    cinta = new CintaFormato(this);
+
+    addToolBar(Qt::TopToolBarArea, cinta);
+
+    // NEGRITA
+    connect(cinta, &CintaFormato::negritaCambiada,
+            this, [this](bool activa) {
+                aplicarASeleccion([activa](EstiloCelda& e) {
+                    e.negrita = activa;
+                });
+            });
+
+    // CURSIVA
+    connect(cinta, &CintaFormato::cursivaCambiada,
+            this, [this](bool activa) {
+                aplicarASeleccion([activa](EstiloCelda& e) {
+                    e.cursiva = activa;
+                });
+            });
+
+    // ALINEACIÓN
+    connect(cinta, &CintaFormato::alineacionElegida,
+            this, [this](Alineacion alineacion) {
+                aplicarASeleccion([alineacion](EstiloCelda& e) {
+                    e.alineacion = alineacion;
+                });
+            });
+
+    // COLOR DE FONDO
+    connect(cinta, &CintaFormato::colorFondoElegido,
+            this, [this](unsigned int color) {
+                aplicarASeleccion([color](EstiloCelda& e) {
+                    e.colorFondo = color;
+                });
+            });
+
+    // COLOR DEL TEXTO
+    connect(cinta, &CintaFormato::colorTextoElegido,
+            this, [this](unsigned int color) {
+                aplicarASeleccion([color](EstiloCelda& e) {
+                    e.colorTexto = color;
+                });
+            });
+
+    // FORMATO NUMÉRICO
+    connect(cinta, &CintaFormato::formatoElegido,
+            this, [this](FormatoNumerico formato) {
+                aplicarASeleccion([formato](EstiloCelda& e) {
+                    e.formato = formato;
+                });
+            });
+
+    // AUMENTAR Y DISMINUIR DECIMALES
+    connect(cinta, &CintaFormato::decimalesCambiados,
+            this, [this](int cambio) {
+                aplicarASeleccion([cambio](EstiloCelda& e) {
+                    e.decimales += cambio;
+
+                    if (e.decimales < 0)
+                        e.decimales = 0;
+
+                    if (e.decimales > 10)
+                        e.decimales = 10;
+
+                    e.formato = FormatoNumerico::Decimales;
+                });
+            });
 }
 
-void VentanaPrincipal::alOrdenarDescendente()
-{
-    statusBar()->showMessage("Ordenar Z-A: se aplica al rango cuando exista la cuadrícula.");
-}
 
-void VentanaPrincipal::alBuscarReemplazar()
-{
-    statusBar()->showMessage("Buscar y reemplazar: el cuadro se agrega con la cuadrícula.");
-}
+// Aplica el cambio a TODAS las celdas seleccionadas (un solo Ctrl+Z).
 
-void VentanaPrincipal::alGraficarBarras()
+void VentanaPrincipal::aplicarASeleccion(
+    const std::function<void(EstiloCelda&)>& cambio)
 {
-    statusBar()->showMessage("Gráfico de barras: se conecta cuando haya un rango seleccionado.");
-}
+    if (libro == nullptr || tabla == nullptr)
+        return;
 
-void VentanaPrincipal::alGraficarPastel()
-{
-    statusBar()->showMessage("Gráfico de pastel: se conecta cuando haya un rango seleccionado.");
+    HojaCalculo* hoja = hojaDeTabla(tabla);
+
+    if (hoja == nullptr)
+        return;
+
+    QList<QTableWidgetSelectionRange> rangos = tabla->selectedRanges();
+
+    if (rangos.isEmpty())
+        return;
+
+    libro->iniciarGrupoAcciones("Formato");
+
+    for (const QTableWidgetSelectionRange& seleccion : rangos) {
+
+        for (int f = seleccion.topRow();
+             f <= seleccion.bottomRow(); f++) {
+
+            for (int c = seleccion.leftColumn();
+                 c <= seleccion.rightColumn(); c++) {
+
+                Celda* celda = hoja->celda(f, c);
+
+                if (celda == nullptr)
+                    continue;
+
+                EstiloCelda estilo = celda->estilo();
+
+                cambio(estilo);
+
+                libro->aplicarEstilo(hoja, f, c, estilo);
+            }
+        }
+    }
+
+    libro->finalizarGrupoAcciones();
+
+    alSeleccionarCelda();
 }

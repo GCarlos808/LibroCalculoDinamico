@@ -3,8 +3,11 @@
 
 //  VentanaPrincipal.h - Ventana principal tipo suite ofimatica.
 
+#include "CintaFormato.h"
 #include <QMainWindow>
 #include <QString>
+#include "Tipos.h"
+#include <functional>
 
 class QTabWidget;
 class QLineEdit;
@@ -45,6 +48,7 @@ private slots:
     void alBuscarReemplazar();
     void alGraficarBarras();
     void alGraficarPastel();
+    void crearCinta();
 
 private:
     LibroTrabajo* libro;
@@ -52,14 +56,26 @@ private:
     QTabWidget* pestanas;
     QLineEdit* barraFormulas;
     QLabel* indicadorCelda;
-    QToolBar* cinta;
+    CintaFormato* cinta;
     QDockWidget* panelGraficos;
     GraficoEstadistico* grafico;
     QString rutaActual;
 
+    void aplicarASeleccion(const std::function<void(EstiloCelda&)>& cambio);
     void crearMenuPrincipal();
     void aplicarEstilo();
     void crearLibroVisual();
+    void construirVistaDelLibro();   // arma pestanas y barra de formulas con el libro ACTUAL
+
+    // --- Persona 5: archivos y herramientas (VentanaPrincipalArchivos.cpp) ---
+    bool abrirArchivo(const QString& ruta);
+    bool guardarEn(const QString& ruta);
+    bool importarCSVDesde(const QString& ruta, char separador);
+    bool exportarCSVA(const QString& ruta, char separador);
+    bool rangoSeleccionado(Rango& rango, bool& unaSolaCelda) const;
+    bool ordenarSeleccion(bool ascendente);
+    void graficar(bool pastel);
+    void limpiarGrafico();
     QTableWidget* crearTablaDeHoja(HojaCalculo* hoja);
     void refrescarCelda(QTableWidget* tablaHoja, HojaCalculo* hoja, int fila, int columna);
     void refrescarHoja(QTableWidget* tablaHoja, HojaCalculo* hoja);

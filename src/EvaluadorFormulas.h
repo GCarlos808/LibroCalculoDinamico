@@ -23,7 +23,12 @@ struct NodoToken {
     int precedencia;  // mayor = se evalua antes (* y / > + y -)
     NodoToken* siguiente;
 
-    NodoToken() : tipo(TipoToken::Numero), valor(0), precedencia(0), siguiente(nullptr) {}
+    // Posicion de la referencia dentro del texto de la formula (solo Referencia/Rango):
+    // [inicio, fin) = todo el token ("Hoja2!A1:B3"), inicioCelda = donde empieza "A1:B3".
+    int inicio, fin, inicioCelda;
+
+    NodoToken() : tipo(TipoToken::Numero), valor(0), precedencia(0), siguiente(nullptr),
+                  inicio(-1), fin(-1), inicioCelda(-1) {}
 };
 
 class PilaTokens {
@@ -73,6 +78,24 @@ public:
 
     // True si agregar 'formula' en (hoja,fila,columna) crearia un ciclo.
     bool creaReferenciaCircular(const QString& formula, HojaCalculo* hoja, int fila, int columna, LibroTrabajo* libro);
+
+    // --- Mantenimiento de referencias (lo llama LibroTrabajo) ------------------------
+    // Cuando se INSERTA (delta=+1, antes de 'indice') o se ELIMINA (delta=-1, la de
+    // 'indice') una fila (esFila=true) o columna de 'hojaModificada', reescribe las
+    // referencias de TODAS las formulas del libro que apuntan a esa hoja, como Excel:
+    //   insertar: las referencias a filas/columnas >= indice se desplazan;
+    //             un rango que contiene el punto de insercion se estira.
+    //   eliminar: las posteriores retroceden; un rango se encoge; una celda eliminada
+    //             pasa a #REF!.
+    // Llamar DESPUES de modificar la hoja y ANTES de reconstruirDependencias() y
+    // recalcularTodo(). Devuelve cuantas formulas cambiaron de texto.
+    int ajustarReferenciasPorEstructura(LibroTrabajo* libro, HojaCalculo* hojaModificada,
+                                        bool esFila, int indice, int delta);
+
+    // Llamar ANTES de renombrar 'hoja': reescribe las formulas que la mencionan por
+    // nombre (=Ventas!A1 -> ='Ventas 2024'!A1). Devuelve cuantas formulas cambiaron;
+    // si es > 0, recalcular despues de renombrar.
+    int ajustarReferenciasPorRenombre(LibroTrabajo* libro, HojaCalculo* hoja, const QString& nuevoNombre);
 
 private:
     // Pasos internos sugeridos (cada uno usa PilaTokens, sin STL):
