@@ -1,6 +1,9 @@
 #include "VentanaPrincipal.h"
 
 #include <QAction>
+#include <QBrush>
+#include <QColor>
+#include <QFont>
 #include <QFile>
 #include <QFileDialog>
 #include <QKeySequence>
@@ -391,10 +394,39 @@ void VentanaPrincipal::refrescarCelda(QTableWidget* tablaHoja, HojaCalculo* hoja
 
     item->setText(celda->textoMostrado());
 
-    if (celda->esNumerica())
-        item->setTextAlignment(Qt::AlignRight | Qt::AlignVCenter);
+    // ---- Estilo de la celda: los botones de la cinta guardan el estilo en el modelo
+    // (Celda::estilo()) y aqui se DIBUJA en la cuadricula. ----
+    const EstiloCelda& estilo = celda->estilo();
+
+    // Negrita y cursiva: siempre parte de la fuente de la tabla, asi al desactivarlas vuelve a la normal.
+    QFont fuente = tablaHoja->font();
+    fuente.setBold(estilo.negrita);
+    fuente.setItalic(estilo.cursiva);
+    item->setFont(fuente);
+
+    // Colores. 0x000000 (texto) y 0xFFFFFF (fondo) son los valores por defecto = "automatico":
+    // en ese caso se deja el color del tema oscuro en vez de pintar negro sobre blanco.
+    if (estilo.colorTexto != 0x000000u)
+        item->setForeground(QBrush(QColor::fromRgb(estilo.colorTexto & 0xFFFFFFu)));
     else
-        item->setTextAlignment(Qt::AlignLeft | Qt::AlignVCenter);
+        item->setData(Qt::ForegroundRole, QVariant());
+
+    if (estilo.colorFondo != 0xFFFFFFu)
+        item->setBackground(QBrush(QColor::fromRgb(estilo.colorFondo & 0xFFFFFFu)));
+    else
+        item->setData(Qt::BackgroundRole, QVariant());
+
+    // Alineacion. Centro y Derecha se respetan siempre. "Izquierda" es el valor por defecto
+    // = automatico, como en Excel: los numeros a la derecha y el texto a la izquierda.
+    Qt::Alignment horizontal;
+    if (estilo.alineacion == Alineacion::Centro)
+        horizontal = Qt::AlignHCenter;
+    else if (estilo.alineacion == Alineacion::Derecha)
+        horizontal = Qt::AlignRight;
+    else
+        horizontal = celda->esNumerica() ? Qt::AlignRight : Qt::AlignLeft;
+
+    item->setTextAlignment(horizontal | Qt::AlignVCenter);
 }
 
 void VentanaPrincipal::refrescarHoja(QTableWidget* tablaHoja, HojaCalculo* hoja)
