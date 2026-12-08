@@ -19,7 +19,12 @@ file(GLOB PROYECTO_H   CONFIGURE_DEPENDS ${CMAKE_SOURCE_DIR}/src/*.h)
 set(CPP_PENDIENTES
 )
 
-qt_add_executable(LibroCalculo ${PROYECTO_CPP} ${PROYECTO_H} ${CMAKE_SOURCE_DIR}/src/recursos.qrc)
+qt_add_executable(LibroCalculo
+    ${PROYECTO_CPP}
+    ${PROYECTO_H}
+    ${CMAKE_SOURCE_DIR}/src/recursos.qrc
+    ${CMAKE_SOURCE_DIR}/src/icono.rc
+)
 
 if(CPP_PENDIENTES)
     set_source_files_properties(${CPP_PENDIENTES} PROPERTIES HEADER_FILE_ONLY TRUE)
