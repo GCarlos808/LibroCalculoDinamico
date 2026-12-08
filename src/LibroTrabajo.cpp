@@ -15,7 +15,9 @@ LibroTrabajo::LibroTrabajo(QObject* parent)
     siguienteIdHoja(1),
     motor(new EvaluadorFormulas()),
     pilas(new PilaHistorial()),
-    colaRecalculo(new ColaRecalculo())
+    colaRecalculo(new ColaRecalculo()),
+    grupoAbierto(false),
+    idGrupoActual(0)
 {
     // Todo libro comienza con una hoja vacia.
     agregarHoja("Hoja 1");
@@ -368,20 +370,23 @@ void LibroTrabajo::establecerContenidoCelda(
 
         accion->descripcion = "Editar contenido";
 
-        pilas->registrar(accion);
+        anotarEnHistorial(accion);
     }
 
     // Guardar el contenido original de la celda.
     // Si comienza con '=', Celda la clasifica automaticamente como formula.
     celda->establecerContenido(texto);
 
-    // Actualizar primero las dependencias para que el libro conozca
-    // las referencias que acaban de cambiar.
-    reconstruirDependencias();
-
-    // Evaluar todas las formulas. En recalcularTodo() tambien se
-    // comprueban las referencias circulares antes de evaluarlas.
-    recalcularTodo();
+    // Dentro de un grupo (pegar, ordenar, reemplazar) se acumulan los
+    // cambios y se recalcula una sola vez al cerrarlo.
+    if (!grupoAbierto) {
+        reconstruirDependencias();
+        colaRecalculo->vaciar();
+        if (celda->tipo() == TipoContenido::Formula)
+            colaRecalculo->encolar(hoja, fila, columna);
+        encolarDependientes(hoja, fila, columna);
+        procesarColaRecalculo();
+    }
 
     emit celdaActualizada(hoja, fila, columna);
 }
@@ -420,7 +425,7 @@ void LibroTrabajo::aplicarEstilo(
 
         accion->descripcion = "Cambiar formato";
 
-        pilas->registrar(accion);
+        anotarEnHistorial(accion);
     }
 
     celda->estilo() = estilo;
@@ -430,103 +435,124 @@ void LibroTrabajo::aplicarEstilo(
 
 // INICIAR GRUPO DE ACCIONES
 
-void LibroTrabajo::iniciarGrupoAcciones(const QString& descripcion)
+void LibroTrabajo::anotarEnHistorial(NodoAccion* accion)
 {
-    // Reservado para agrupar varias modificaciones
-    // en una sola accion de historial.
-    Q_UNUSED(descripcion);
+    if (accion == nullptr)
+        return;
+
+    if (grupoAbierto) {
+        accion->idGrupo = idGrupoActual;
+        if (!descripcionGrupo.isEmpty())
+            accion->descripcion = descripcionGrupo;
+    }
+
+    pilas->registrar(accion);
 }
 
-// FINALIZAR GRUPO DE ACCIONES
+void LibroTrabajo::aplicarAccion(const NodoAccion* accion, bool usarValorNuevo)
+{
+    if (accion == nullptr)
+        return;
+
+    HojaCalculo* hoja = buscarPorId(accion->idHoja);
+    if (hoja == nullptr || !hoja->coordenadaValida(accion->fila, accion->columna))
+        return;
+
+    Celda* celda = hoja->celda(accion->fila, accion->columna);
+    if (celda == nullptr)
+        return;
+
+    if (accion->tipo == TipoAccion::Contenido) {
+        celda->establecerContenido(usarValorNuevo ? accion->contenidoNuevo
+                                                  : accion->contenidoAnterior);
+    } else {
+        celda->estilo() = usarValorNuevo ? accion->estiloNuevo
+                                         : accion->estiloAnterior;
+    }
+
+    emit celdaActualizada(hoja, accion->fila, accion->columna);
+}
+
+void LibroTrabajo::iniciarGrupoAcciones(const QString& descripcion)
+{
+    if (grupoAbierto)
+        finalizarGrupoAcciones();
+
+    grupoAbierto = true;
+    idGrupoActual = pilas->nuevoIdGrupo();
+    descripcionGrupo = descripcion;
+}
 
 void LibroTrabajo::finalizarGrupoAcciones()
 {
-    // Se completara al integrar las operaciones
-    // de pegado, ordenamiento y reemplazo multiple.
+    if (!grupoAbierto)
+        return;
+
+    grupoAbierto = false;
+    idGrupoActual = 0;
+    descripcionGrupo.clear();
+
+    reconstruirDependencias();
+    recalcularTodo();
 }
 
-// DESHACER
+// DESHACER. Si el tope pertenece a un grupo, se revierten juntas
+// todas las acciones de ese grupo (un solo Ctrl+Z).
 
 bool LibroTrabajo::deshacer()
 {
-    NodoAccion* accion = pilas->deshacer();
-
-    if (accion == nullptr) {
+    const NodoAccion* tope = pilas->topeDeshacer();
+    if (tope == nullptr)
         return false;
-    }
 
-    HojaCalculo* hoja = buscarPorId(accion->idHoja);
+    const int grupo = tope->idGrupo;
+    bool aplicado = false;
 
-    if (hoja != nullptr &&
-        hoja->coordenadaValida(accion->fila, accion->columna)) {
+    do {
+        NodoAccion* accion = pilas->deshacer();
+        if (accion == nullptr)
+            break;
+        aplicarAccion(accion, false);
+        aplicado = true;
+        if (grupo == 0)
+            break;
+    } while (pilas->topeDeshacer() != nullptr &&
+             pilas->topeDeshacer()->idGrupo == grupo);
 
-        Celda* celda = hoja->celda(
-            accion->fila,
-            accion->columna);
-
-        if (accion->tipo == TipoAccion::Contenido) {
-
-            celda->establecerContenido(
-                accion->contenidoAnterior);
-
-        } else {
-
-            celda->estilo() = accion->estiloAnterior;
-        }
-
+    if (aplicado) {
         reconstruirDependencias();
         recalcularTodo();
-
-        emit celdaActualizada(
-            hoja,
-            accion->fila,
-            accion->columna);
     }
-
-    // No eliminar accion: ahora pertenece a la pila de rehacer.
-    return true;
+    return aplicado;
 }
 
 // REHACER
 
 bool LibroTrabajo::rehacer()
 {
-    NodoAccion* accion = pilas->rehacer();
-
-    if (accion == nullptr) {
+    const NodoAccion* tope = pilas->topeRehacer();
+    if (tope == nullptr)
         return false;
-    }
 
-    HojaCalculo* hoja = buscarPorId(accion->idHoja);
+    const int grupo = tope->idGrupo;
+    bool aplicado = false;
 
-    if (hoja != nullptr &&
-        hoja->coordenadaValida(accion->fila, accion->columna)) {
+    do {
+        NodoAccion* accion = pilas->rehacer();
+        if (accion == nullptr)
+            break;
+        aplicarAccion(accion, true);
+        aplicado = true;
+        if (grupo == 0)
+            break;
+    } while (pilas->topeRehacer() != nullptr &&
+             pilas->topeRehacer()->idGrupo == grupo);
 
-        Celda* celda = hoja->celda(
-            accion->fila,
-            accion->columna);
-
-        if (accion->tipo == TipoAccion::Contenido) {
-
-            celda->establecerContenido(
-                accion->contenidoNuevo);
-
-        } else {
-
-            celda->estilo() = accion->estiloNuevo;
-        }
-
+    if (aplicado) {
         reconstruirDependencias();
         recalcularTodo();
-
-        emit celdaActualizada(
-            hoja,
-            accion->fila,
-            accion->columna);
     }
-
-    // No eliminar accion: ahora pertenece a la pila de deshacer.
-    return true;
+    return aplicado;
 }
 
 // INSERTAR FILA
@@ -704,71 +730,102 @@ void LibroTrabajo::reconstruirDependencias()
 
 // RECALCULAR TODAS LAS FORMULAS
 
-void LibroTrabajo::recalcularTodo()
+void LibroTrabajo::encolarDependientes(HojaCalculo* hoja, int fila, int columna)
 {
-    // Una formula puede depender de otra que esta MAS ABAJO o a la derecha
-    // (p. ej. A1 "=B1*2" con B1 "=3+4"). Una sola pasada fila por fila
-    // evaluaria A1 con el valor VIEJO de B1. Por eso se repite hasta que
-    // ningun resultado cambie (tope de pasadas = cadena de dependencias
-    // mas larga que se soporta).
-    const int MAX_PASADAS = 100;
-    bool huboCambios = true;
+    if (hoja == nullptr)
+        return;
 
-    for (int pasada = 0; pasada < MAX_PASADAS && huboCambios; pasada++) {
+    const Celda* celda = hoja->celda(fila, columna);
+    if (celda == nullptr)
+        return;
 
-        huboCambios = false;
+    for (const NodoRef* dep = celda->dependientes(); dep != nullptr; dep = dep->siguiente)
+        colaRecalculo->encolar(dep->hoja, dep->fila, dep->columna);
+}
 
-        NodoHoja* nodo = cabeza;
+void LibroTrabajo::evaluarFormulaEnCola(HojaCalculo* hoja, int fila, int columna)
+{
+    if (hoja == nullptr)
+        return;
 
-        while (nodo != nullptr) {
+    Celda* celda = hoja->celda(fila, columna);
+    if (celda == nullptr || celda->tipo() != TipoContenido::Formula)
+        return;
 
-            HojaCalculo* hoja = nodo->hoja;
+    const QString antes = celda->textoMostrado();
 
-            for (int f = 0; f < hoja->filas(); f++) {
+    if (motor->creaReferenciaCircular(celda->contenidoCrudo(), hoja, fila, columna, this)) {
+        celda->establecerError(CodigoError::Ref);
+    } else {
+        ResultadoEvaluacion resultado = motor->evaluar(celda->contenidoCrudo(), hoja, this);
+        if (resultado.error != CodigoError::Ninguno)
+            celda->establecerError(resultado.error);
+        else if (resultado.esTexto)
+            celda->establecerResultadoTexto(resultado.texto);
+        else
+            celda->establecerResultadoNumero(resultado.numero);
+    }
 
-                for (int c = 0; c < hoja->columnas(); c++) {
+    if (celda->textoMostrado() == antes)
+        return;
 
-                    Celda* celda = hoja->celda(f, c);
+    emit celdaActualizada(hoja, fila, columna);
+    encolarDependientes(hoja, fila, columna);
+}
 
-                    if (celda == nullptr ||
-                        celda->tipo() != TipoContenido::Formula) {
-                        continue;
-                    }
+void LibroTrabajo::procesarColaRecalculo()
+{
+    // Tope: una cadena muy larga o una referencia circular que el detector
+    // no alcanzo a cortar no puede crecer sin limite.
+    const int limite = 50000;
+    int pasos = 0;
 
-                    const QString antes = celda->textoMostrado();
+    while (!colaRecalculo->vacia() && pasos < limite) {
+        HojaCalculo* hoja = nullptr;
+        int fila = 0;
+        int columna = 0;
+        if (!colaRecalculo->desencolar(hoja, fila, columna))
+            break;
+        evaluarFormulaEnCola(hoja, fila, columna);
+        ++pasos;
+    }
 
-                    // Evitar evaluar una formula que dependa de si misma,
-                    // directa o indirectamente.
-                    if (motor->creaReferenciaCircular(
-                            celda->contenidoCrudo(), hoja, f, c, this)) {
-                        celda->establecerError(CodigoError::Ref);
-                    } else {
-                        ResultadoEvaluacion resultado =
-                            motor->evaluar(
-                                celda->contenidoCrudo(),
-                                hoja,
-                                this);
-
-                        if (resultado.error != CodigoError::Ninguno) {
-                            celda->establecerError(resultado.error);
-                        } else if (resultado.esTexto) {
-                            celda->establecerResultadoTexto(resultado.texto);
-                        } else {
-                            celda->establecerResultadoNumero(resultado.numero);
-                        }
-                    }
-
-                    if (celda->textoMostrado() != antes) {
-                        huboCambios = true;
-                    }
-
-                    emit celdaActualizada(hoja, f, c);
-                }
-            }
-
-            nodo = nodo->siguiente;
+    while (!colaRecalculo->vacia()) {
+        HojaCalculo* hoja = nullptr;
+        int fila = 0;
+        int columna = 0;
+        if (!colaRecalculo->desencolar(hoja, fila, columna))
+            break;
+        if (hoja == nullptr)
+            continue;
+        Celda* celda = hoja->celda(fila, columna);
+        if (celda != nullptr && celda->tipo() == TipoContenido::Formula) {
+            celda->establecerError(CodigoError::Ref);
+            emit celdaActualizada(hoja, fila, columna);
         }
     }
+}
+
+void LibroTrabajo::recalcularTodo()
+{
+    // Todas las formulas entran a la cola. Al evaluar una, si su resultado
+    // cambia, sus dependientes se encolan al final (aunque ya se hayan
+    // calculado con un valor viejo). Asi A1 =B1 se actualiza despues de B1
+    // aunque B1 este mas abajo.
+    colaRecalculo->vaciar();
+
+    for (NodoHoja* nodo = cabeza; nodo != nullptr; nodo = nodo->siguiente) {
+        HojaCalculo* hoja = nodo->hoja;
+        for (int f = 0; f < hoja->filas(); ++f) {
+            for (int c = 0; c < hoja->columnas(); ++c) {
+                const Celda* celda = hoja->celda(f, c);
+                if (celda != nullptr && celda->tipo() == TipoContenido::Formula)
+                    colaRecalculo->encolar(hoja, f, c);
+            }
+        }
+    }
+
+    procesarColaRecalculo();
 }
 
 // REINICIAR LIBRO
@@ -777,6 +834,9 @@ void LibroTrabajo::reiniciar()
 {
     liberarHojas();
 
+    grupoAbierto = false;
+    idGrupoActual = 0;
+    descripcionGrupo.clear();
     pilas->limpiar();
     colaRecalculo->vaciar();
 

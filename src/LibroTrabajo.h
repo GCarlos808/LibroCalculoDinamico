@@ -12,6 +12,7 @@ class HojaCalculo;
 class EvaluadorFormulas;
 class PilaHistorial;
 class ColaRecalculo;
+struct NodoAccion;
 
 // Lista enlazada DOBLE de hojas (NodoHoja*)
 struct NodoHoja {
@@ -88,7 +89,16 @@ private:
     PilaHistorial*     pilas;
     ColaRecalculo*     colaRecalculo;
 
+    bool grupoAbierto;
+    int idGrupoActual;
+    QString descripcionGrupo;
+
     void liberarHojas();
+    void anotarEnHistorial(NodoAccion* accion);
+    void aplicarAccion(const NodoAccion* accion, bool usarValorNuevo);
+    void encolarDependientes(HojaCalculo* hoja, int fila, int columna);
+    void evaluarFormulaEnCola(HojaCalculo* hoja, int fila, int columna);
+    void procesarColaRecalculo();
 };
 
 #endif // LIBROTRABAJO_H

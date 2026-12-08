@@ -16,11 +16,9 @@ file(GLOB PROYECTO_H   CONFIGURE_DEPENDS ${CMAKE_SOURCE_DIR}/src/*.h)
 # Dependen de clases que aun no tienen .cpp (Celda, HojaCalculo, LibroTrabajo,
 # Coordenadas...). Se MUESTRAN en el IDE pero NO se compilan, para que el
 # proyecto siga enlazando. Cuando esas clases existan, borra la linea de aqui.
-set(CPP_PENDIENTES
-    ${CMAKE_SOURCE_DIR}/src/GraficoEstadistico.cpp
-    ${CMAKE_SOURCE_DIR}/src/Serializador.cpp
-    ${CMAKE_SOURCE_DIR}/src/ArchivoCSV.cpp
-)
+# Todos los .cpp de src/ se compilan. La lista queda vacia a proposito:
+# el bucle de abajo la usa para saltar moc de headers sin implementacion.
+set(CPP_PENDIENTES)
 
 qt_add_executable(LibroCalculo
     ${PROYECTO_CPP}

@@ -15,6 +15,7 @@ class QTableWidget;
 class LibroTrabajo;
 class HojaCalculo;
 class GraficoEstadistico;
+struct NodoCopia;
 
 class VentanaPrincipal : public QMainWindow {
     Q_OBJECT
@@ -45,6 +46,30 @@ private slots:
     void alBuscarReemplazar();
     void alGraficarBarras();
     void alGraficarPastel();
+    void alGuardarGrafico();
+
+    void alInsertarFila();
+    void alEliminarFila();
+    void alInsertarColumna();
+    void alEliminarColumna();
+    void alRenombrarHoja();
+    void alEliminarHoja();
+
+    void alCopiar();
+    void alPegar();
+    void alLimpiarSeleccion();
+
+    void alNegrita();
+    void alCursiva();
+    void alAlinearIzquierda();
+    void alAlinearCentro();
+    void alAlinearDerecha();
+    void alColorTexto();
+    void alColorFondo();
+    void alFormatoGeneral();
+    void alFormatoMoneda();
+    void alFormatoPorcentaje();
+    void alFormatoDecimales();
 
 private:
     LibroTrabajo* libro;
@@ -55,16 +80,26 @@ private:
     QToolBar* cinta;
     QDockWidget* panelGraficos;
     GraficoEstadistico* grafico;
+    QLabel* etiquetaEstadisticas;
     QString rutaActual;
+    NodoCopia* portapapeles;
 
     void crearMenuPrincipal();
     void aplicarEstilo();
+    void asegurarLibro();
     void crearLibroVisual();
+    void reconstruirVista();
     QTableWidget* crearTablaDeHoja(HojaCalculo* hoja);
     void refrescarCelda(QTableWidget* tablaHoja, HojaCalculo* hoja, int fila, int columna);
     void refrescarHoja(QTableWidget* tablaHoja, HojaCalculo* hoja);
     HojaCalculo* hojaDeTabla(const QTableWidget* tablaHoja) const;
     QTableWidget* tablaDeHoja(const HojaCalculo* hoja) const;
+    void alEstructuraCambiada(HojaCalculo* hoja);
+    void asegurarPanelGraficos();
+    void mostrarGrafico(int tipoPastel);
+    void aplicarAjuste(int codigo, unsigned int color);
+    void liberarPortapapeles();
+    bool pedirRangoActivo(HojaCalculo*& hoja, int& fila, int& columna) const;
 };
 
 #endif // VENTANAPRINCIPAL_H

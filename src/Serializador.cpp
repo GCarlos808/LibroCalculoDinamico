@@ -44,7 +44,6 @@ bool leerColor(const QString& campo, unsigned int& salida)
     salida = valor;
     return true;
 }
-
 } // namespace
 
 Serializador::Serializador() {}
