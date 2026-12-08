@@ -4,53 +4,116 @@
 #include "HojaCalculo.h"
 #include "LibroTrabajo.h"
 
+#include <QString>
+
 namespace {
 
-struct DatoFila {
-    QString contenido;
-    EstiloCelda estilo;
-    bool numerica;
-    double valor;
-    bool vacia;
+// Rango de "tipo" para el orden ascendente.
+enum { RANGO_NUMERO = 0, RANGO_TEXTO = 1, RANGO_ERROR = 2, RANGO_VACIO = 3 };
+
+struct Clave {
+    int     rango;
+    double  numero;
+    QString texto;       // texto original (para desempatar)
+    QString plegado;     // texto sin mayusculas ni tildes (para comparar)
+    Clave() : rango(RANGO_VACIO), numero(0) {}
 };
 
-bool estiloIgual(const EstiloCelda& a, const EstiloCelda& b)
+// Clave de texto INDEPENDIENTE del idioma del sistema: sin mayusculas ni tildes
+// ("Ángel" queda junto a "alfa" en cualquier computadora, Linux o Windows).
+QString claveTexto(const QString& texto)
 {
-    return a.negrita == b.negrita &&
-           a.cursiva == b.cursiva &&
-           a.alineacion == b.alineacion &&
-           a.colorTexto == b.colorTexto &&
-           a.colorFondo == b.colorFondo &&
-           a.formato == b.formato &&
-           a.decimales == b.decimales;
+    const QString descompuesto = texto.normalized(QString::NormalizationForm_D);
+    QString limpio;
+    limpio.reserve(descompuesto.size());
+    for (int i = 0; i < descompuesto.size(); ++i)
+        if (descompuesto.at(i).category() != QChar::Mark_NonSpacing)   // quita los acentos sueltos
+            limpio += descompuesto.at(i);
+    return limpio.toCaseFolded();
 }
 
-// Negativo si A va antes que B en orden ascendente. Los vacios quedan al final.
-int compararClave(const DatoFila& a, const DatoFila& b)
+Clave leerClave(const Celda* celda)
 {
-    if (a.vacia && b.vacia) return 0;
-    if (a.vacia) return 1;
-    if (b.vacia) return -1;
+    Clave k;
+    if (celda == nullptr || celda->tipo() == TipoContenido::Vacio) return k;
 
-    if (a.numerica && b.numerica) {
-        if (a.valor < b.valor) return -1;
-        if (a.valor > b.valor) return 1;
-        return 0;
+    if (celda->error() != CodigoError::Ninguno) {
+        k.rango = RANGO_ERROR;
+        k.texto = celda->textoMostrado();
+        k.plegado = k.texto;
+    } else if (celda->esNumerica()) {
+        k.rango = RANGO_NUMERO;
+        k.numero = celda->valorNumerico();
+    } else {
+        k.rango = RANGO_TEXTO;
+        k.texto = celda->textoMostrado();
+        k.plegado = claveTexto(k.texto);
     }
+    return k;
+}
 
-    const int texto = a.contenido.compare(b.contenido, Qt::CaseInsensitive);
-    if (texto < 0) return -1;
-    if (texto > 0) return 1;
-    return 0;
+// <0 si a va antes que b, 0 si empatan, >0 si a va despues. Las vacias SIEMPRE al final.
+int comparar(const Clave& a, const Clave& b, bool ascendente)
+{
+    if (a.rango == RANGO_VACIO && b.rango == RANGO_VACIO) return 0;
+    if (a.rango == RANGO_VACIO) return 1;
+    if (b.rango == RANGO_VACIO) return -1;
+
+    int resultado = 0;
+    if (a.rango != b.rango) {
+        resultado = (a.rango < b.rango) ? -1 : 1;
+    } else if (a.rango == RANGO_NUMERO) {
+        resultado = (a.numero < b.numero) ? -1 : (a.numero > b.numero ? 1 : 0);
+    } else {
+        resultado = a.plegado.compare(b.plegado, Qt::CaseSensitive);
+        if (resultado == 0) resultado = a.texto.compare(b.texto, Qt::CaseSensitive);
+        resultado = (resultado < 0) ? -1 : (resultado > 0 ? 1 : 0);
+    }
+    return ascendente ? resultado : -resultado;
+}
+
+// Merge sort ESTABLE, iterativo, sobre un arreglo de indices.
+void ordenarIndices(int* indices, int n, const Clave* claves, bool ascendente)
+{
+    if (n < 2) return;
+    int* temporal = new int[n];
+
+    for (int ancho = 1; ancho < n; ancho *= 2) {
+        for (int inicio = 0; inicio < n; inicio += 2 * ancho) {
+            const int medio = (inicio + ancho < n) ? inicio + ancho : n;
+            const int fin   = (inicio + 2 * ancho < n) ? inicio + 2 * ancho : n;
+            int i = inicio, j = medio, k = inicio;
+
+            while (i < medio && j < fin) {
+                // Se toma el de la derecha solo si va ESTRICTAMENTE antes (estabilidad).
+                if (comparar(claves[indices[j]], claves[indices[i]], ascendente) < 0)
+                    temporal[k++] = indices[j++];
+                else
+                    temporal[k++] = indices[i++];
+            }
+            while (i < medio) temporal[k++] = indices[i++];
+            while (j < fin)   temporal[k++] = indices[j++];
+        }
+        for (int i = 0; i < n; ++i) indices[i] = temporal[i];
+    }
+    delete[] temporal;
+}
+
+bool estilosIguales(const EstiloCelda& a, const EstiloCelda& b)
+{
+    return a.negrita == b.negrita && a.cursiva == b.cursiva &&
+           a.alineacion == b.alineacion &&
+           a.colorTexto == b.colorTexto && a.colorFondo == b.colorFondo &&
+           a.formato == b.formato && a.decimales == b.decimales;
 }
 
 } // namespace
 
-bool Ordenador::ordenarRango(LibroTrabajo* libro, HojaCalculo* hoja, const Rango& rangoEntrada,
-                             int columnaClave, bool ascendente)
+bool Ordenador::ordenarRango(LibroTrabajo* libro, HojaCalculo* hoja,
+                             const Rango& rangoEntrada, int columnaClave,
+                             bool ascendente)
 {
-    if (libro == nullptr || hoja == nullptr)
-        return false;
+    if (libro == nullptr || hoja == nullptr) return false;
 
     Rango rango = rangoEntrada;
     rango.normalizar();
@@ -60,81 +123,55 @@ bool Ordenador::ordenarRango(LibroTrabajo* libro, HojaCalculo* hoja, const Rango
     if (columnaClave < rango.columna1 || columnaClave > rango.columna2)
         return false;
 
-    const int nFilas = rango.cantidadFilas();
-    const int nCols = rango.cantidadColumnas();
-    if (nFilas < 2)
-        return false;
+    const int filas    = rango.cantidadFilas();
+    const int columnas = rango.cantidadColumnas();
+    if (filas < 2) return true;                       // nada que ordenar
 
-    const int total = nFilas * nCols;
-    DatoFila* datos = new DatoFila[total];
-    int* orden = new int[nFilas];
+    // ---- Instantanea del rango (contenido crudo + estilo) y claves -------
+    QString*     contenidos = new QString[filas * columnas];
+    EstiloCelda* estilos    = new EstiloCelda[filas * columnas];
+    Clave*       claves     = new Clave[filas];
+    int*         indices    = new int[filas];
 
-    for (int i = 0; i < nFilas; ++i) {
-        orden[i] = i;
-        for (int j = 0; j < nCols; ++j) {
-            const int fila = rango.fila1 + i;
-            const int columna = rango.columna1 + j;
-            const Celda* celda = hoja->celda(fila, columna);
-            DatoFila& dato = datos[i * nCols + j];
-            dato.contenido = (celda != nullptr) ? celda->contenidoCrudo() : QString();
-            dato.estilo = (celda != nullptr) ? celda->estilo() : EstiloCelda();
-            dato.numerica = (celda != nullptr && celda->esNumerica());
-            dato.valor = dato.numerica ? celda->valorNumerico() : 0.0;
-            dato.vacia = dato.contenido.trimmed().isEmpty();
+    for (int i = 0; i < filas; ++i) {
+        indices[i] = i;
+        claves[i] = leerClave(hoja->celda(rango.fila1 + i, columnaClave));
+        for (int j = 0; j < columnas; ++j) {
+            const Celda* celda = hoja->celda(rango.fila1 + i, rango.columna1 + j);
+            contenidos[i * columnas + j] = celda->contenidoCrudo();
+            estilos[i * columnas + j]    = celda->estilo();
         }
     }
 
-    const int indiceClave = columnaClave - rango.columna1;
+    ordenarIndices(indices, filas, claves, ascendente);
 
-    // Insercion: estable, y no usa contenedores de la STL.
-    for (int i = 1; i < nFilas; ++i) {
-        const int actual = orden[i];
-        int j = i - 1;
-        while (j >= 0) {
-            int cmp = compararClave(datos[orden[j] * nCols + indiceClave],
-                                    datos[actual * nCols + indiceClave]);
-            if (!ascendente)
-                cmp = -cmp;
-            // Los vacios siguen al final tambien en descendente.
-            const DatoFila& izquierda = datos[orden[j] * nCols + indiceClave];
-            const DatoFila& derecha = datos[actual * nCols + indiceClave];
-            if (izquierda.vacia != derecha.vacia)
-                cmp = izquierda.vacia ? 1 : -1;
-            if (cmp <= 0)
-                break;
-            orden[j + 1] = orden[j];
-            --j;
+    // ---- Aplicar solo si algo cambia de lugar -----------------------------
+    bool cambia = false;
+    for (int i = 0; i < filas; ++i)
+        if (indices[i] != i) { cambia = true; break; }
+
+    if (cambia) {
+        libro->iniciarGrupoAcciones(QStringLiteral("Ordenar"));
+        for (int i = 0; i < filas; ++i) {
+            const int origen = indices[i];
+            if (origen == i) continue;
+            for (int j = 0; j < columnas; ++j) {
+                const int fila    = rango.fila1 + i;
+                const int columna = rango.columna1 + j;
+                const QString&     contenido = contenidos[origen * columnas + j];
+                const EstiloCelda& estilo    = estilos[origen * columnas + j];
+
+                libro->establecerContenidoCelda(hoja, fila, columna, contenido);
+                if (!estilosIguales(hoja->celda(fila, columna)->estilo(), estilo))
+                    libro->aplicarEstilo(hoja, fila, columna, estilo);
+            }
         }
-        orden[j + 1] = actual;
+        libro->finalizarGrupoAcciones();
     }
 
-    DatoFila* ordenados = new DatoFila[total];
-    for (int i = 0; i < nFilas; ++i)
-        for (int j = 0; j < nCols; ++j)
-            ordenados[i * nCols + j] = datos[orden[i] * nCols + j];
-
-    libro->iniciarGrupoAcciones(ascendente ? QString("Ordenar ascendente")
-                                           : QString("Ordenar descendente"));
-
-    for (int i = 0; i < nFilas; ++i) {
-        for (int j = 0; j < nCols; ++j) {
-            const int fila = rango.fila1 + i;
-            const int columna = rango.columna1 + j;
-            Celda* celda = hoja->celda(fila, columna);
-            const DatoFila& dato = ordenados[i * nCols + j];
-            if (celda == nullptr)
-                continue;
-            if (celda->contenidoCrudo() != dato.contenido)
-                libro->establecerContenidoCelda(hoja, fila, columna, dato.contenido, true);
-            if (!estiloIgual(celda->estilo(), dato.estilo))
-                libro->aplicarEstilo(hoja, fila, columna, dato.estilo, true);
-        }
-    }
-
-    libro->finalizarGrupoAcciones();
-
-    delete[] ordenados;
-    delete[] orden;
-    delete[] datos;
+    delete[] indices;
+    delete[] claves;
+    delete[] estilos;
+    delete[] contenidos;
     return true;
 }

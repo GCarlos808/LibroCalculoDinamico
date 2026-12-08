@@ -1,6 +1,9 @@
-#include "VentanaPrincipal.h"
+﻿#include "VentanaPrincipal.h"
 
 #include <QAction>
+#include <QBrush>
+#include <QColor>
+#include <QFont>
 #include <QFile>
 #include <QFileDialog>
 #include <QKeySequence>
@@ -23,20 +26,17 @@
 #include <QSignalBlocker>
 #include <QStringList>
 #include <QDockWidget>
-#include <QToolBar>
 #include <QToolButton>
 #include <QColorDialog>
 #include <QInputDialog>
-#include <QDialog>
-#include <QFormLayout>
-#include <QCheckBox>
-#include <QPushButton>
-#include <QDialogButtonBox>
 #include <QClipboard>
 #include <QGuiApplication>
-#include <QFont>
-#include <QBrush>
+#include <QScrollBar>
+#include <QTimer>
+#include <QPointer>
+#include <QVariant>
 #include <functional>
+#include <algorithm>
 
 #include "ArchivoCSV.h"
 #include "BuscadorReemplazo.h"
@@ -50,14 +50,6 @@
 #include "TablaHoja.h"
 
 namespace {
-
-QString pedirArchivo(QWidget* padre, bool guardar, const QString& titulo,
-                     const QString& filtro, const QString& sugerido)
-{
-    if (guardar)
-        return QFileDialog::getSaveFileName(padre, titulo, sugerido, filtro);
-    return QFileDialog::getOpenFileName(padre, titulo, sugerido, filtro);
-}
 
 // Al editar una celda (doble clic / F2) el editor debe mostrar lo que el usuario
 // ESCRIBIO ("=A1+B1"), no el resultado que se ve en la celda ("7").
@@ -159,7 +151,7 @@ Rango bloqueContiguo(const HojaCalculo* hoja, int fila, int columna)
     return Rango(f1, c1, f2, c2);
 }
 
-Rango rangoSeleccionado(const QTableWidget* tabla)
+Rango rangoDeTabla(const QTableWidget* tabla)
 {
     const auto seleccion = tabla->selectedRanges();
     if (seleccion.isEmpty()) {
@@ -229,6 +221,7 @@ VentanaPrincipal::VentanaPrincipal(QWidget* parent)
     setMinimumSize(800, 500);
 
     crearMenuPrincipal();
+    crearCinta();
     aplicarEstilo();
 
     QLabel* portada = new QLabel(
@@ -358,18 +351,6 @@ void VentanaPrincipal::crearMenuPrincipal()
     QAction* fmtDecimales = formato->addAction("&Decimales");
     connect(fmtDecimales, &QAction::triggered, this, &VentanaPrincipal::alFormatoDecimales);
 
-    cinta = addToolBar("Formato");
-    cinta->setMovable(false);
-    cinta->addAction(negrita);
-    cinta->addAction(cursiva);
-    cinta->addSeparator();
-    cinta->addAction(izq);
-    cinta->addAction(centro);
-    cinta->addAction(der);
-    cinta->addSeparator();
-    cinta->addAction(colorTexto);
-    cinta->addAction(colorFondo);
-
     QMenu* datos = menuBar()->addMenu("&Datos");
     QAction* ascendente = datos->addAction("Ordenar de &A a Z");
     ascendente->setStatusTip("Ordena el rango seleccionado de menor a mayor");
@@ -387,15 +368,6 @@ void VentanaPrincipal::crearMenuPrincipal()
     QAction* pastel = graficos->addAction("Gráfico de &pastel");
     pastel->setStatusTip("Grafica el rango seleccionado en pastel");
     connect(pastel, &QAction::triggered, this, &VentanaPrincipal::alGraficarPastel);
-
-    graficos->addSeparator();
-    QAction* guardarGrafico = graficos->addAction("Guardar &gráfico...");
-    guardarGrafico->setStatusTip("Guarda el gráfico visible como imagen");
-    connect(guardarGrafico, &QAction::triggered, this, &VentanaPrincipal::alGuardarGrafico);
-
-    cinta->addSeparator();
-    cinta->addAction(barras);
-    cinta->addAction(pastel);
 
     QMenu* hoja = menuBar()->addMenu("&Hoja");
     QAction* nuevaHoja = hoja->addAction("&Nueva hoja");
@@ -427,6 +399,13 @@ void VentanaPrincipal::crearMenuPrincipal()
     QAction* eliminarColumna = hoja->addAction("Eliminar col&umna");
     eliminarColumna->setStatusTip("Elimina la columna de la celda activa");
     connect(eliminarColumna, &QAction::triggered, this, &VentanaPrincipal::alEliminarColumna);
+
+    hoja->addSeparator();
+
+    QAction* masFilas = hoja->addAction("Agregar &filas (+50)");
+    masFilas->setShortcut(QKeySequence("Ctrl+Shift+Down"));
+    masFilas->setStatusTip("Agrega 50 filas al final de la hoja (tambien crece sola al llegar al final)");
+    connect(masFilas, &QAction::triggered, this, &VentanaPrincipal::alAgregarFilas);
 
     QMenu* ayuda = menuBar()->addMenu("A&yuda");
     QAction* acerca = ayuda->addAction("&Acerca de...");
@@ -495,6 +474,9 @@ void VentanaPrincipal::alSeleccionarCelda()
     HojaCalculo* hoja = hojaDeTabla(tabla);
     const Celda* celda = (hoja != nullptr) ? hoja->celda(fila, columna) : nullptr;
     barraFormulas->setText(celda != nullptr ? celda->contenidoCrudo() : QString());
+
+    if (cinta != nullptr)
+        cinta->mostrarEstilo(hoja->celda(fila, columna)->estilo());
 }
 
 // Enter en la barra de formulas: aplica el texto a la celda activa.
@@ -645,129 +627,6 @@ void VentanaPrincipal::alNuevoLibro()
 }
 
 
-void VentanaPrincipal::alAbrirXls3()
-{
-    const QString ruta = pedirArchivo(
-        this, false, "Abrir libro",
-        "Libro de cálculo (*.xls3);;Todos los archivos (*)",
-        rutaActual);
-    if (ruta.isEmpty())
-        return;
-
-    asegurarLibro();
-    Serializador serializador;
-    if (!serializador.cargar(ruta, libro)) {
-        QMessageBox::warning(this, "Abrir", serializador.ultimoError());
-        return;
-    }
-
-    rutaActual = ruta;
-    reconstruirVista();
-    setWindowTitle("Libro de Cálculo Dinámico - " + ruta);
-    statusBar()->showMessage("Libro abierto: " + ruta);
-}
-
-void VentanaPrincipal::alGuardarXls3()
-{
-    if (libro == nullptr) {
-        statusBar()->showMessage("No hay un libro para guardar.");
-        return;
-    }
-    if (rutaActual.isEmpty()) {
-        alGuardarComo();
-        return;
-    }
-
-    Serializador serializador;
-    if (!serializador.guardar(rutaActual, libro)) {
-        QMessageBox::warning(this, "Guardar", serializador.ultimoError());
-        return;
-    }
-    setWindowTitle("Libro de Cálculo Dinámico - " + rutaActual);
-    statusBar()->showMessage("Guardado en " + rutaActual);
-}
-
-void VentanaPrincipal::alGuardarComo()
-{
-    if (libro == nullptr) {
-        statusBar()->showMessage("Crea un libro antes de guardar.");
-        return;
-    }
-
-    QString ruta = pedirArchivo(
-        this, true, "Guardar libro",
-        "Libro de cálculo (*.xls3)",
-        rutaActual.isEmpty() ? QString("libro.xls3") : rutaActual);
-    if (ruta.isEmpty())
-        return;
-    if (!ruta.endsWith(".xls3", Qt::CaseInsensitive))
-        ruta += ".xls3";
-
-    rutaActual = ruta;
-    alGuardarXls3();
-}
-
-void VentanaPrincipal::alImportarCSV()
-{
-    if (libro == nullptr || tabla == nullptr) {
-        alNuevoLibro();
-    }
-    HojaCalculo* hoja = hojaDeTabla(tabla);
-    if (hoja == nullptr)
-        return;
-
-    const QString ruta = pedirArchivo(
-        this, false, "Importar CSV",
-        "CSV (*.csv);;Todos los archivos (*)",
-        QString());
-    if (ruta.isEmpty())
-        return;
-
-    const auto respuesta = QMessageBox::question(
-        this, "Importar CSV",
-        "La importación reemplaza el contenido de la hoja activa.\n¿Continuar?");
-    if (respuesta != QMessageBox::Yes)
-        return;
-
-    ArchivoCSV csv;
-    if (!csv.importar(ruta, libro, hoja, 0)) {
-        QMessageBox::warning(this, "Importar CSV", csv.ultimoError());
-        return;
-    }
-
-    alEstructuraCambiada(hoja);
-    refrescarHoja(tabla, hoja);
-    if (!csv.ultimoAviso().isEmpty())
-        QMessageBox::information(this, "Importar CSV", csv.ultimoAviso());
-    statusBar()->showMessage("CSV importado: " + ruta);
-}
-
-void VentanaPrincipal::alExportarCSV()
-{
-    HojaCalculo* hoja = (tabla != nullptr) ? hojaDeTabla(tabla) : nullptr;
-    if (hoja == nullptr) {
-        statusBar()->showMessage("No hay una hoja para exportar.");
-        return;
-    }
-
-    QString ruta = pedirArchivo(
-        this, true, "Exportar CSV",
-        "CSV (*.csv)",
-        QString("hoja.csv"));
-    if (ruta.isEmpty())
-        return;
-    if (!ruta.endsWith(".csv", Qt::CaseInsensitive))
-        ruta += ".csv";
-
-    ArchivoCSV csv;
-    if (!csv.exportar(ruta, hoja, ';')) {
-        QMessageBox::warning(this, "Exportar CSV", csv.ultimoError());
-        return;
-    }
-    statusBar()->showMessage("CSV exportado: " + ruta);
-}
-
-
 HojaCalculo* VentanaPrincipal::hojaDeTabla(const QTableWidget* tablaHoja) const
 {
     if (libro == nullptr || tablaHoja == nullptr)
@@ -810,21 +669,31 @@ void VentanaPrincipal::refrescarCelda(QTableWidget* tablaHoja, HojaCalculo* hoja
     item->setText(textoVisible(celda));
 
     const EstiloCelda& estilo = celda->estilo();
-    Qt::Alignment horizontal = Qt::AlignLeft;
+
+    QFont fuente = tablaHoja->font();
+    fuente.setBold(estilo.negrita);
+    fuente.setItalic(estilo.cursiva);
+    item->setFont(fuente);
+
+    if (estilo.colorTexto != 0x000000u)
+        item->setForeground(QBrush(QColor::fromRgb(estilo.colorTexto & 0xFFFFFFu)));
+    else
+        item->setData(Qt::ForegroundRole, QVariant());
+
+    if (estilo.colorFondo != 0xFFFFFFu)
+        item->setBackground(QBrush(QColor::fromRgb(estilo.colorFondo & 0xFFFFFFu)));
+    else
+        item->setData(Qt::BackgroundRole, QVariant());
+
+    Qt::Alignment horizontal;
     if (estilo.alineacion == Alineacion::Centro)
         horizontal = Qt::AlignHCenter;
     else if (estilo.alineacion == Alineacion::Derecha)
         horizontal = Qt::AlignRight;
-    else if (celda->esNumerica())
-        horizontal = Qt::AlignRight;
-    item->setTextAlignment(horizontal | Qt::AlignVCenter);
+    else
+        horizontal = celda->esNumerica() ? Qt::AlignRight : Qt::AlignLeft;
 
-    QFont fuente = item->font();
-    fuente.setBold(estilo.negrita);
-    fuente.setItalic(estilo.cursiva);
-    item->setFont(fuente);
-    item->setForeground(QBrush(colorDesde(estilo.colorTexto)));
-    item->setBackground(QBrush(colorDesde(estilo.colorFondo)));
+    item->setTextAlignment(horizontal | Qt::AlignVCenter);
 }
 
 void VentanaPrincipal::refrescarHoja(QTableWidget* tablaHoja, HojaCalculo* hoja)
@@ -872,8 +741,24 @@ QTableWidget* VentanaPrincipal::crearTablaDeHoja(HojaCalculo* hoja)
 
     connect(nueva, &QTableWidget::cellChanged,
             this, &VentanaPrincipal::alCambiarCelda);
+    // La hoja crece sola: al llegar a la ultima fila (con el teclado) o al final
+    // del scroll (con el raton) se agregan 50 filas, hasta Config::MAX_FILAS.
+    // Se hace en el siguiente ciclo de eventos para no tocar la tabla en pleno
+    // manejo de la senal que la movio.
+    QPointer<QTableWidget> guardia(nueva);
+    auto pedirExtension = [this, guardia]() {
+        QTimer::singleShot(0, this, [this, guardia]() {
+            if (!guardia.isNull())
+                extenderFilas(guardia.data(), 50);
+        });
+    };
+
     connect(nueva, &QTableWidget::currentCellChanged,
-            this, [this](int, int, int, int) { alSeleccionarCelda(); });
+            this, [this, nueva, pedirExtension](int fila, int, int, int) {
+                alSeleccionarCelda();
+                if (fila >= 0 && fila >= nueva->rowCount() - 1)
+                    pedirExtension();
+            });
     connect(nueva, &QTableWidget::itemSelectionChanged,
             this, &VentanaPrincipal::alActualizarBarraEstado);
     connect(nueva, &TablaHoja::solicitaCopiar, this, &VentanaPrincipal::alCopiar);
@@ -882,6 +767,12 @@ QTableWidget* VentanaPrincipal::crearTablaDeHoja(HojaCalculo* hoja)
     connect(nueva, &TablaHoja::solicitaDeshacer, this, &VentanaPrincipal::alDeshacer);
     connect(nueva, &TablaHoja::solicitaRehacer, this, &VentanaPrincipal::alRehacer);
     connect(nueva, &TablaHoja::solicitaGuardar, this, &VentanaPrincipal::alGuardarXls3);
+
+    connect(nueva->verticalScrollBar(), &QScrollBar::valueChanged,
+            this, [nueva, pedirExtension](int valor) {
+                if (valor > 0 && valor >= nueva->verticalScrollBar()->maximum())
+                    pedirExtension();
+            });
 
     return nueva;
 }
@@ -900,22 +791,71 @@ void VentanaPrincipal::asegurarLibro()
             this, &VentanaPrincipal::alEstructuraCambiada);
 }
 
+// Agrega filas vacias AL FINAL de la hoja (no desplaza nada, asi que las formulas
+// y el historial siguen valiendo) y hace crecer la cuadricula. Se detiene en
+// Config::MAX_FILAS.
+void VentanaPrincipal::extenderFilas(QTableWidget* tablaHoja, int cantidad)
+{
+    HojaCalculo* hoja = hojaDeTabla(tablaHoja);
+    if (libro == nullptr || hoja == nullptr || cantidad <= 0)
+        return;
+
+    const int antes = hoja->filas();
+    const int disponibles = Config::MAX_FILAS - antes;
+
+    if (disponibles <= 0) {
+        statusBar()->showMessage(
+            QString("Limite alcanzado: %1 filas por hoja.").arg(Config::MAX_FILAS));
+        return;
+    }
+
+    const int pedidas = std::min(cantidad, disponibles);
+    int agregadas = 0;
+    while (agregadas < pedidas && hoja->insertarFila(hoja->filas()))
+        ++agregadas;
+
+    if (agregadas == 0)
+        return;
+
+    // La matriz nueva no conserva las listas de dependientes: se rearman una vez.
+    libro->reconstruirDependencias();
+
+    {
+        const QSignalBlocker bloqueo(tablaHoja);
+        tablaHoja->setRowCount(hoja->filas());
+    }
+
+    for (int f = antes; f < hoja->filas(); ++f)
+        for (int c = 0; c < hoja->columnas(); ++c)
+            refrescarCelda(tablaHoja, hoja, f, c);
+
+    statusBar()->showMessage(QString("Hoja ampliada: %1 filas.").arg(hoja->filas()));
+}
+
+void VentanaPrincipal::alAgregarFilas()
+{
+    if (libro == nullptr || tabla == nullptr) {
+        statusBar()->showMessage("Crea un libro primero (Archivo -> Nuevo libro).");
+        return;
+    }
+    extenderFilas(tabla, 50);
+}
+
 void VentanaPrincipal::crearLibroVisual()
 {
     asegurarLibro();
     libro->reiniciar();
-    if (grafico != nullptr)
-        grafico->limpiar();
-    if (panelGraficos != nullptr)
-        panelGraficos->hide();
-    reconstruirVista();
+    limpiarGrafico();
+    construirVistaDelLibro();
 }
 
-void VentanaPrincipal::reconstruirVista()
+// Arma la vista (barra de formulas + pestanas) con el LibroTrabajo ACTUAL, sin
+// reiniciarlo. Sirve tanto para "Nuevo libro" como para abrir un archivo o
+// importar un CSV.
+void VentanaPrincipal::construirVistaDelLibro()
 {
     if (libro == nullptr)
         return;
-
     QWidget* contenedor = new QWidget(this);
     QVBoxLayout* layout = new QVBoxLayout(contenedor);
 
@@ -1117,7 +1057,7 @@ void VentanaPrincipal::alCopiar()
     if (hoja == nullptr || tabla == nullptr)
         return;
 
-    const Rango rango = rangoSeleccionado(tabla);
+    const Rango rango = rangoDeTabla(tabla);
     liberarPortapapeles();
 
     NodoCopia* ultimo = nullptr;
@@ -1181,7 +1121,7 @@ void VentanaPrincipal::alLimpiarSeleccion()
     if (hoja == nullptr || tabla == nullptr)
         return;
 
-    const Rango rango = rangoSeleccionado(tabla);
+    const Rango rango = rangoDeTabla(tabla);
     libro->iniciarGrupoAcciones("Limpiar");
     for (int f = rango.fila1; f <= rango.fila2; ++f)
         for (int c = rango.columna1; c <= rango.columna2; ++c)
@@ -1196,7 +1136,7 @@ void VentanaPrincipal::aplicarAjuste(int codigo, unsigned int color)
     if (libro == nullptr || hoja == nullptr || tabla == nullptr)
         return;
 
-    const Rango rango = rangoSeleccionado(tabla);
+    const Rango rango = rangoDeTabla(tabla);
     libro->iniciarGrupoAcciones("Formato");
     for (int f = rango.fila1; f <= rango.fila2; ++f) {
         for (int c = rango.columna1; c <= rango.columna2; ++c) {
@@ -1249,186 +1189,107 @@ void VentanaPrincipal::alFormatoMoneda() { aplicarAjuste(AjusteMoneda, 0); }
 void VentanaPrincipal::alFormatoPorcentaje() { aplicarAjuste(AjustePorcentaje, 0); }
 void VentanaPrincipal::alFormatoDecimales() { aplicarAjuste(AjusteDecimales, 0); }
 
-void VentanaPrincipal::alOrdenarAscendente()
+void VentanaPrincipal::crearCinta()
 {
-    HojaCalculo* hoja = (tabla != nullptr) ? hojaDeTabla(tabla) : nullptr;
-    if (libro == nullptr || hoja == nullptr || tabla == nullptr) {
-        statusBar()->showMessage("Selecciona un rango con al menos dos filas.");
-        return;
-    }
-    Rango rango = rangoSeleccionado(tabla);
-    if (rango.cantidadFilas() < 2) {
-        statusBar()->showMessage("Selecciona al menos dos filas para ordenar.");
-        return;
-    }
-    int clave = tabla->currentColumn();
-    if (clave < rango.columna1 || clave > rango.columna2)
-        clave = rango.columna1;
-    if (!Ordenador::ordenarRango(libro, hoja, rango, clave, true))
-        statusBar()->showMessage("No se pudo ordenar ese rango.");
-    else
-        statusBar()->showMessage("Ordenado de menor a mayor por la columna " + Coordenadas::indiceAColumna(clave) + ".");
+    cinta = new CintaFormato(this);
+
+    addToolBar(Qt::TopToolBarArea, cinta);
+
+    // NEGRITA
+    connect(cinta, &CintaFormato::negritaCambiada,
+            this, [this](bool activa) {
+                aplicarASeleccion([activa](EstiloCelda& e) {
+                    e.negrita = activa;
+                });
+            });
+
+    // CURSIVA
+    connect(cinta, &CintaFormato::cursivaCambiada,
+            this, [this](bool activa) {
+                aplicarASeleccion([activa](EstiloCelda& e) {
+                    e.cursiva = activa;
+                });
+            });
+
+    // ALINEACIÓN
+    connect(cinta, &CintaFormato::alineacionElegida,
+            this, [this](Alineacion alineacion) {
+                aplicarASeleccion([alineacion](EstiloCelda& e) {
+                    e.alineacion = alineacion;
+                });
+            });
+
+    // COLOR DE FONDO
+    connect(cinta, &CintaFormato::colorFondoElegido,
+            this, [this](unsigned int color) {
+                aplicarASeleccion([color](EstiloCelda& e) {
+                    e.colorFondo = color;
+                });
+            });
+
+    // COLOR DEL TEXTO
+    connect(cinta, &CintaFormato::colorTextoElegido,
+            this, [this](unsigned int color) {
+                aplicarASeleccion([color](EstiloCelda& e) {
+                    e.colorTexto = color;
+                });
+            });
+
+    // FORMATO NUMÉRICO
+    connect(cinta, &CintaFormato::formatoElegido,
+            this, [this](FormatoNumerico formato) {
+                aplicarASeleccion([formato](EstiloCelda& e) {
+                    e.formato = formato;
+                });
+            });
+
+    // AUMENTAR Y DISMINUIR DECIMALES
+    connect(cinta, &CintaFormato::decimalesCambiados,
+            this, [this](int cambio) {
+                aplicarASeleccion([cambio](EstiloCelda& e) {
+                    e.decimales += cambio;
+
+                    if (e.decimales < 0)
+                        e.decimales = 0;
+
+                    if (e.decimales > 10)
+                        e.decimales = 10;
+
+                    e.formato = FormatoNumerico::Decimales;
+                });
+            });
 }
 
-void VentanaPrincipal::alOrdenarDescendente()
+
+// Aplica el cambio a TODAS las celdas seleccionadas (un solo Ctrl+Z).
+void VentanaPrincipal::aplicarASeleccion(
+    const std::function<void(EstiloCelda&)>& cambio)
 {
-    HojaCalculo* hoja = (tabla != nullptr) ? hojaDeTabla(tabla) : nullptr;
-    if (libro == nullptr || hoja == nullptr || tabla == nullptr) {
-        statusBar()->showMessage("Selecciona un rango con al menos dos filas.");
+    if (libro == nullptr || tabla == nullptr)
         return;
-    }
-    Rango rango = rangoSeleccionado(tabla);
-    if (rango.cantidadFilas() < 2) {
-        statusBar()->showMessage("Selecciona al menos dos filas para ordenar.");
+
+    HojaCalculo* hoja = hojaDeTabla(tabla);
+    if (hoja == nullptr)
         return;
-    }
-    int clave = tabla->currentColumn();
-    if (clave < rango.columna1 || clave > rango.columna2)
-        clave = rango.columna1;
-    if (!Ordenador::ordenarRango(libro, hoja, rango, clave, false))
-        statusBar()->showMessage("No se pudo ordenar ese rango.");
-    else
-        statusBar()->showMessage("Ordenado de mayor a menor por la columna " + Coordenadas::indiceAColumna(clave) + ".");
-}
 
-void VentanaPrincipal::alBuscarReemplazar()
-{
-    if (libro == nullptr || tabla == nullptr) {
-        statusBar()->showMessage("Crea un libro antes de buscar.");
+    const auto rangos = tabla->selectedRanges();
+    if (rangos.isEmpty())
         return;
-    }
 
-    QDialog dialogo(this);
-    dialogo.setWindowTitle("Buscar y reemplazar");
-    QFormLayout* forma = new QFormLayout(&dialogo);
-    QLineEdit* buscar = new QLineEdit(&dialogo);
-    QLineEdit* reemplazo = new QLineEdit(&dialogo);
-    QCheckBox* mayusculas = new QCheckBox("Distinguir mayúsculas", &dialogo);
-    QCheckBox* completa = new QCheckBox("Celda completa", &dialogo);
-    forma->addRow("Buscar:", buscar);
-    forma->addRow("Reemplazar con:", reemplazo);
-    forma->addRow(mayusculas);
-    forma->addRow(completa);
-
-    QPushButton* botonBuscar = new QPushButton("Buscar siguiente", &dialogo);
-    QPushButton* botonUno = new QPushButton("Reemplazar", &dialogo);
-    QPushButton* botonTodo = new QPushButton("Reemplazar todo", &dialogo);
-    QDialogButtonBox* caja = new QDialogButtonBox(QDialogButtonBox::Close, &dialogo);
-    forma->addRow(botonBuscar);
-    forma->addRow(botonUno);
-    forma->addRow(botonTodo);
-    forma->addRow(caja);
-    connect(caja, &QDialogButtonBox::rejected, &dialogo, &QDialog::reject);
-
-    BuscadorReemplazo buscador;
-    connect(botonBuscar, &QPushButton::clicked, this, [this, &dialogo, &buscador, buscar, mayusculas, completa]() {
-        HojaCalculo* hoja = hojaDeTabla(tabla);
-        if (hoja == nullptr || buscar->text().isEmpty())
-            return;
-        buscador.configurar(buscar->text(), mayusculas->isChecked(), completa->isChecked());
-        int fila = tabla->currentRow();
-        int columna = tabla->currentColumn();
-        if (!buscador.buscarSiguiente(hoja, fila, columna)) {
-            statusBar()->showMessage("No hay coincidencias.");
-            return;
+    libro->iniciarGrupoAcciones("Formato");
+    for (int i = 0; i < rangos.size(); ++i) {
+        const QTableWidgetSelectionRange& seleccion = rangos.at(i);
+        for (int f = seleccion.topRow(); f <= seleccion.bottomRow(); ++f) {
+            for (int c = seleccion.leftColumn(); c <= seleccion.rightColumn(); ++c) {
+                Celda* celda = hoja->celda(f, c);
+                if (celda == nullptr)
+                    continue;
+                EstiloCelda estilo = celda->estilo();
+                cambio(estilo);
+                libro->aplicarEstilo(hoja, f, c, estilo);
+            }
         }
-        tabla->setCurrentCell(fila, columna);
-        tabla->scrollToItem(tabla->item(fila, columna));
-        statusBar()->showMessage("Encontrado en " + Coordenadas::textoCelda(fila, columna));
-        Q_UNUSED(dialogo);
-    });
-    connect(botonUno, &QPushButton::clicked, this, [this, &buscador, buscar, reemplazo, mayusculas, completa]() {
-        HojaCalculo* hoja = hojaDeTabla(tabla);
-        if (hoja == nullptr)
-            return;
-        buscador.configurar(buscar->text(), mayusculas->isChecked(), completa->isChecked());
-        const int fila = tabla->currentRow();
-        const int columna = tabla->currentColumn();
-        if (buscador.reemplazarEnCelda(libro, hoja, fila, columna, reemplazo->text()))
-            statusBar()->showMessage("Reemplazado en " + Coordenadas::textoCelda(fila, columna));
-        else
-            statusBar()->showMessage("La celda activa no coincide.");
-    });
-    connect(botonTodo, &QPushButton::clicked, this, [this, &buscador, buscar, reemplazo, mayusculas, completa]() {
-        HojaCalculo* hoja = hojaDeTabla(tabla);
-        if (hoja == nullptr)
-            return;
-        buscador.configurar(buscar->text(), mayusculas->isChecked(), completa->isChecked());
-        const int cambios = buscador.reemplazarTodo(libro, hoja, reemplazo->text());
-        statusBar()->showMessage(QString("Reemplazos: %1").arg(cambios));
-    });
-
-    dialogo.exec();
-}
-
-void VentanaPrincipal::asegurarPanelGraficos()
-{
-    if (panelGraficos != nullptr)
-        return;
-
-    grafico = new GraficoEstadistico(this);
-    grafico->setMinimumSize(340, 280);
-    panelGraficos = new QDockWidget("Gráfico", this);
-    panelGraficos->setObjectName("panelGraficos");
-    panelGraficos->setWidget(grafico);
-    panelGraficos->setAllowedAreas(Qt::RightDockWidgetArea | Qt::BottomDockWidgetArea);
-    addDockWidget(Qt::RightDockWidgetArea, panelGraficos);
-    panelGraficos->setMinimumWidth(360);
-}
-
-void VentanaPrincipal::mostrarGrafico(int tipoPastel)
-{
-    HojaCalculo* hoja = (tabla != nullptr) ? hojaDeTabla(tabla) : nullptr;
-    if (libro == nullptr || hoja == nullptr || tabla == nullptr) {
-        statusBar()->showMessage("Crea un libro y escribe números antes de graficar.");
-        return;
     }
-
-    Rango rango = rangoSeleccionado(tabla);
-    if (rango.cantidadCeldas() == 1 && celdaConDato(hoja, rango.fila1, rango.columna1))
-        rango = bloqueContiguo(hoja, rango.fila1, rango.columna1);
-
-    asegurarPanelGraficos();
-    const TipoGrafico tipo = (tipoPastel == 1) ? TipoGrafico::Pastel : TipoGrafico::Barras;
-    const QString titulo = (tipoPastel == 1 ? QString("Pastel · ") : QString("Barras · "))
-                           + hoja->nombre() + " · " + Coordenadas::textoRango(rango);
-    if (!grafico->establecerRango(hoja, rango, tipo, titulo)) {
-        QMessageBox::information(
-            this, "Gráficos",
-            "Ese rango no tiene números para graficar.\n"
-            "Selecciona una columna de valores, o una columna de nombres y otra de números.");
-        return;
-    }
-    panelGraficos->show();
-    panelGraficos->raise();
-    statusBar()->showMessage("Gráfico actualizado con " + Coordenadas::textoRango(rango));
-}
-
-void VentanaPrincipal::alGraficarBarras()
-{
-    mostrarGrafico(0);
-}
-
-void VentanaPrincipal::alGraficarPastel()
-{
-    mostrarGrafico(1);
-}
-
-void VentanaPrincipal::alGuardarGrafico()
-{
-    if (grafico == nullptr) {
-        statusBar()->showMessage("Primero genera un gráfico.");
-        return;
-    }
-    QString ruta = pedirArchivo(this, true, "Guardar gráfico", "PNG (*.png);;JPEG (*.jpg)", "grafico.png");
-    if (ruta.isEmpty())
-        return;
-    if (!ruta.endsWith(".png", Qt::CaseInsensitive) &&
-        !ruta.endsWith(".jpg", Qt::CaseInsensitive) &&
-        !ruta.endsWith(".jpeg", Qt::CaseInsensitive))
-        ruta += ".png";
-    if (grafico->guardarImagen(ruta))
-        statusBar()->showMessage("Gráfico guardado en " + ruta);
-    else
-        QMessageBox::warning(this, "Gráficos", "No se pudo guardar la imagen.");
+    libro->finalizarGrupoAcciones();
+    alSeleccionarCelda();
 }

@@ -25,8 +25,9 @@
 //   - Si el CSV es mas grande que la hoja, la hoja crece hasta
 //     MAX_FILAS x MAX_COLUMNAS; lo que exceda se descarta y se explica
 //     en ultimoAviso().
-//   - Todo entra en UN grupo de acciones: un Ctrl+Z revierte la importacion
-//     (el crecimiento de filas/columnas no se deshace).
+//   - La importacion NO se puede deshacer: no entra al historial y lo LIMPIA
+//     (miles de ediciones desbordarian el limite y un Ctrl+Z revertiria solo
+//     un pedazo). La interfaz debe avisarlo antes de importar.
 //   - El archivo se valida completo (comillas sin cerrar, etc.) ANTES de
 //     tocar la hoja.
 // =====================================================================

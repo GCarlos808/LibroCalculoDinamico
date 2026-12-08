@@ -3,13 +3,15 @@
 
 //  VentanaPrincipal.h - Ventana principal tipo suite ofimatica.
 
+#include "CintaFormato.h"
 #include <QMainWindow>
 #include <QString>
+#include "Tipos.h"
+#include <functional>
 
 class QTabWidget;
 class QLineEdit;
 class QLabel;
-class QToolBar;
 class QDockWidget;
 class QTableWidget;
 class LibroTrabajo;
@@ -24,17 +26,16 @@ public:
     ~VentanaPrincipal();
 
 private slots:
-    // edicion y formato
     void alCambiarCelda(int fila, int columna);
     void alSeleccionarCelda();
     void alConfirmarBarraFormulas();
     void alCambiarPestana(int indice);
     void alAgregarHoja();
+    void alAgregarFilas();
     void alActualizarBarraEstado();
     void alDeshacer();
     void alRehacer();
 
-    // archivos y herramientas
     void alNuevoLibro();
     void alAbrirXls3();
     void alGuardarXls3();
@@ -46,7 +47,6 @@ private slots:
     void alBuscarReemplazar();
     void alGraficarBarras();
     void alGraficarPastel();
-    void alGuardarGrafico();
 
     void alInsertarFila();
     void alEliminarFila();
@@ -77,26 +77,37 @@ private:
     QTabWidget* pestanas;
     QLineEdit* barraFormulas;
     QLabel* indicadorCelda;
-    QToolBar* cinta;
+    CintaFormato* cinta;
     QDockWidget* panelGraficos;
     GraficoEstadistico* grafico;
     QLabel* etiquetaEstadisticas;
     QString rutaActual;
     NodoCopia* portapapeles;
 
+    void aplicarASeleccion(const std::function<void(EstiloCelda&)>& cambio);
     void crearMenuPrincipal();
+    void crearCinta();
     void aplicarEstilo();
     void asegurarLibro();
     void crearLibroVisual();
-    void reconstruirVista();
+    void extenderFilas(QTableWidget* tablaHoja, int cantidad);
+    void construirVistaDelLibro();
+
+    bool abrirArchivo(const QString& ruta);
+    bool guardarEn(const QString& ruta);
+    bool importarCSVDesde(const QString& ruta, char separador);
+    bool exportarCSVA(const QString& ruta, char separador);
+    bool rangoSeleccionado(Rango& rango, bool& unaSolaCelda) const;
+    bool ordenarSeleccion(bool ascendente);
+    void graficar(bool pastel);
+    void limpiarGrafico();
+
     QTableWidget* crearTablaDeHoja(HojaCalculo* hoja);
     void refrescarCelda(QTableWidget* tablaHoja, HojaCalculo* hoja, int fila, int columna);
     void refrescarHoja(QTableWidget* tablaHoja, HojaCalculo* hoja);
     HojaCalculo* hojaDeTabla(const QTableWidget* tablaHoja) const;
     QTableWidget* tablaDeHoja(const HojaCalculo* hoja) const;
     void alEstructuraCambiada(HojaCalculo* hoja);
-    void asegurarPanelGraficos();
-    void mostrarGrafico(int tipoPastel);
     void aplicarAjuste(int codigo, unsigned int color);
     void liberarPortapapeles();
     bool pedirRangoActivo(HojaCalculo*& hoja, int& fila, int& columna) const;

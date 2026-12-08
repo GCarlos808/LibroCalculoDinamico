@@ -14,9 +14,9 @@
 namespace {
 
 const char* const MARCA_FORMATO   = "#XLS3";
-const int VERSION_FORMATO = 1;
-const int MAX_HOJAS       = 255;   // limite de cordura al leer
-const int MAX_CAMPOS      = 12;
+const int         VERSION_FORMATO = 1;
+const int         MAX_HOJAS       = 255;   // limite de cordura al leer
+const int         MAX_CAMPOS      = 12;
 
 bool esEstiloPorDefecto(const EstiloCelda& e)
 {
@@ -58,6 +58,9 @@ bool Serializador::fallo(int linea, const QString& motivo)
     return false;
 }
 
+// ---------------------------------------------------------------------
+//  Escape / desescape
+// ---------------------------------------------------------------------
 QString Serializador::escapar(const QString& texto)
 {
     QString salida;
@@ -82,13 +85,13 @@ QString Serializador::desescapar(const QString& texto, bool& valido)
         const QChar c = texto.at(i);
         if (c != QLatin1Char('\\')) { salida += c; continue; }
 
-        if (i + 1 >= texto.size()) { valido = false; return QString(); } // '\' suelta al final
+        if (i + 1 >= texto.size()) { valido = false; return QString(); }   // '\' suelta al final
         const QChar siguiente = texto.at(++i);
         if      (siguiente == QLatin1Char('\\')) salida += QLatin1Char('\\');
         else if (siguiente == QLatin1Char('|'))  salida += QLatin1Char('|');
         else if (siguiente == QLatin1Char('n'))  salida += QLatin1Char('\n');
         else if (siguiente == QLatin1Char('r'))  salida += QLatin1Char('\r');
-        else { valido = false; return QString(); } // secuencia desconocida
+        else { valido = false; return QString(); }                          // secuencia desconocida
     }
     return salida;
 }
@@ -125,7 +128,9 @@ bool Serializador::ajustarTamano(HojaCalculo* hoja, int filas, int columnas)
     return true;
 }
 
+// ---------------------------------------------------------------------
 //  GUARDAR
+// ---------------------------------------------------------------------
 bool Serializador::guardar(const QString& ruta, const LibroTrabajo* libro)
 {
     mensajeError.clear();
@@ -135,7 +140,8 @@ bool Serializador::guardar(const QString& ruta, const LibroTrabajo* libro)
     const QString temporal = ruta + QStringLiteral(".tmp");
 
     {
-        std::ofstream salida(RutaArchivo::desdeQString(temporal), std::ios::binary | std::ios::trunc);
+        std::ofstream salida(RutaArchivo::desdeQString(temporal),
+                             std::ios::binary | std::ios::trunc);
         if (!salida)
             return fallo(0, QStringLiteral("No se pudo crear el archivo: %1").arg(ruta));
 
@@ -199,16 +205,18 @@ bool Serializador::guardar(const QString& ruta, const LibroTrabajo* libro)
     return true;
 }
 
+// ---------------------------------------------------------------------
 //  CARGAR (valida primero, aplica despues)
+// ---------------------------------------------------------------------
 bool Serializador::cargar(const QString& ruta, LibroTrabajo* libro)
 {
     mensajeError.clear();
     if (libro == nullptr)
         return fallo(0, QStringLiteral("No hay un libro donde cargar."));
 
-    if (!procesar(ruta, nullptr, false)) // 1) solo validar: el libro no se toca
+    if (!procesar(ruta, nullptr, false))   // 1) solo validar: el libro no se toca
         return false;
-    return procesar(ruta, libro, true); // 2) aplicar
+    return procesar(ruta, libro, true);    // 2) aplicar
 }
 
 bool Serializador::procesar(const QString& ruta, LibroTrabajo* libro, bool aplicar)
@@ -229,7 +237,7 @@ bool Serializador::procesar(const QString& ruta, LibroTrabajo* libro, bool aplic
                 static_cast<unsigned char>(cruda[0]) == 0xEF &&
                 static_cast<unsigned char>(cruda[1]) == 0xBB &&
                 static_cast<unsigned char>(cruda[2]) == 0xBF)
-                cruda.erase(0, 3);  // BOM por si otro editor lo agrego
+                cruda.erase(0, 3);                               // BOM por si otro editor lo agrego
             if (cruda.empty()) continue;
             linea = QString::fromUtf8(cruda.data(), static_cast<int>(cruda.size()));
             return true;
@@ -240,7 +248,7 @@ bool Serializador::procesar(const QString& ruta, LibroTrabajo* libro, bool aplic
     QString linea;
     QString campos[MAX_CAMPOS];
 
-    // Cabecera
+    // ---- Cabecera ------------------------------------------------------
     if (!siguiente(linea))
         return fallo(0, QStringLiteral("El archivo está vacío."));
     int n = dividirCampos(linea, campos, MAX_CAMPOS);
@@ -252,7 +260,7 @@ bool Serializador::procesar(const QString& ruta, LibroTrabajo* libro, bool aplic
         return fallo(numLinea, QStringLiteral("versión de formato %1 no soportada (se esperaba %2).")
                                    .arg(version).arg(VERSION_FORMATO));
 
-    // LIBRO
+    // ---- LIBRO ----------------------------------------------------------
     int numHojas = 0, activa = 0;
     if (!siguiente(linea))
         return fallo(0, QStringLiteral("Falta el registro LIBRO."));
@@ -264,7 +272,7 @@ bool Serializador::procesar(const QString& ruta, LibroTrabajo* libro, bool aplic
 
     if (aplicar) libro->reiniciar();
 
-    // HOJAS
+    // ---- HOJAS -----------------------------------------------------------
     for (int h = 0; h < numHojas; ++h) {
         if (!siguiente(linea))
             return fallo(0, QStringLiteral("El archivo termina antes de lo esperado (faltan hojas)."));
@@ -281,7 +289,7 @@ bool Serializador::procesar(const QString& ruta, LibroTrabajo* libro, bool aplic
 
         HojaCalculo* hoja = nullptr;
         if (aplicar) {
-            if (h == 0) {// reutiliza la hoja que deja reiniciar()
+            if (h == 0) {                                  // reutiliza la hoja que deja reiniciar()
                 hoja = libro->hojaEnPosicion(0);
                 if (hoja != nullptr) libro->renombrarHoja(hoja, nombre);
             } else {
@@ -291,7 +299,7 @@ bool Serializador::procesar(const QString& ruta, LibroTrabajo* libro, bool aplic
                 return fallo(numLinea, QStringLiteral("no se pudo crear la hoja '%1'.").arg(nombre));
         }
 
-        // Celdas de la hoja
+        // ---- Celdas de la hoja ---------------------------------------------
         bool cerrada = false;
         while (siguiente(linea)) {
             n = dividirCampos(linea, campos, MAX_CAMPOS);
@@ -317,8 +325,13 @@ bool Serializador::procesar(const QString& ruta, LibroTrabajo* libro, bool aplic
                 return fallo(numLinea, QStringLiteral("registro de celda inválido o fuera de la hoja."));
 
             if (aplicar) {
+                // Carga MASIVA: se escribe directo en la celda y el libro se recalcula UNA
+                // sola vez al final. Pasar por establecerContenidoCelda() reconstruye
+                // dependencias y recalcula TODO el libro en cada celda (cuadratico):
+                // un libro lleno tardaba ~23 segundos en abrir.
+                Celda* celda = hoja->celda(f, c);
                 if (!contenido.isEmpty())
-                    libro->establecerContenidoCelda(hoja, f, c, contenido, false);
+                    celda->establecerContenido(contenido);
 
                 EstiloCelda estilo;
                 estilo.negrita    = (neg == 1);
@@ -329,14 +342,14 @@ bool Serializador::procesar(const QString& ruta, LibroTrabajo* libro, bool aplic
                 estilo.formato    = static_cast<FormatoNumerico>(fmt);
                 estilo.decimales  = dec;
                 if (!esEstiloPorDefecto(estilo))
-                    libro->aplicarEstilo(hoja, f, c, estilo, false);
+                    celda->estilo() = estilo;
             }
         }
         if (!cerrada)
             return fallo(0, QStringLiteral("Falta FINHOJA al final de la hoja %1 (archivo truncado).").arg(h + 1));
     }
 
-    // FINLIBRO
+    // ---- FINLIBRO -----------------------------------------------------------
     if (!siguiente(linea) || linea != QLatin1String("FINLIBRO"))
         return fallo(numLinea, QStringLiteral("Falta FINLIBRO (archivo truncado)."));
     if (siguiente(linea))

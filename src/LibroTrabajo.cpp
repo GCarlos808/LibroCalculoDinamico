@@ -187,7 +187,15 @@ bool LibroTrabajo::renombrarHoja(
         return false;
     }
 
+    // Las formulas que mencionan esta hoja por nombre se reescriben con el nombre nuevo.
+    const int formulasReescritas =
+        motor->ajustarReferenciasPorRenombre(this, hoja, nuevoNombre.trimmed());
+
     hoja->establecerNombre(nuevoNombre.trimmed());
+
+    if (formulasReescritas > 0) {
+        recalcularTodo();
+    }
 
     emit hojasCambiaron();
 
@@ -569,6 +577,8 @@ bool LibroTrabajo::insertarFila(
         return false;
     }
 
+    motor->ajustarReferenciasPorEstructura(this, hoja, true,  antesDe, +1);   // las formulas siguen apuntando a lo mismo
+
     reconstruirDependencias();
 
     emit estructuraCambiada(hoja);
@@ -591,6 +601,8 @@ bool LibroTrabajo::eliminarFila(
     if (!hoja->eliminarFila(fila)) {
         return false;
     }
+
+    motor->ajustarReferenciasPorEstructura(this, hoja, true,  fila,   -1);   // las formulas siguen apuntando a lo mismo
 
     reconstruirDependencias();
 
@@ -615,6 +627,8 @@ bool LibroTrabajo::insertarColumna(
         return false;
     }
 
+    motor->ajustarReferenciasPorEstructura(this, hoja, false, antesDe, +1);   // las formulas siguen apuntando a lo mismo
+
     reconstruirDependencias();
 
     emit estructuraCambiada(hoja);
@@ -637,6 +651,8 @@ bool LibroTrabajo::eliminarColumna(
     if (!hoja->eliminarColumna(columna)) {
         return false;
     }
+
+    motor->ajustarReferenciasPorEstructura(this, hoja, false, columna, -1);   // las formulas siguen apuntando a lo mismo
 
     reconstruirDependencias();
 

@@ -2,6 +2,7 @@
 #include "HojaCalculo.h"
 #include "LibroTrabajo.h"
 #include "Coordenadas.h"
+#include <cmath>
 
 // =====================================================================
 //  EvaluadorFormulas.cpp - Persona 2 (Motor de formulas)
@@ -184,13 +185,43 @@ void separarHoja(const QString& texto, QString& hoja, QString& ref)
     else       { hoja = texto.left(p); ref = texto.mid(p + 1); }
 }
 
+// Clave de comparacion de nombres de hoja: sin espacios y sin distinguir mayusculas.
+// Asi "Hoja1" (como lo escribe el PDF: =Hoja1!A1) encuentra la hoja "Hoja 1" que el
+// grupo crea por defecto.
+QString claveHoja(const QString& nombre)
+{
+    QString clave;
+    for (int i = 0; i < nombre.length(); i++)
+        if (!nombre[i].isSpace()) clave += nombre[i].toCaseFolded();
+    return clave;
+}
+
 HojaCalculo* buscarHojaPorNombre(const QString& nombre, HojaCalculo* actual, LibroTrabajo* libro)
 {
     if (nombre.isEmpty()) return actual;
     if (actual != nullptr && actual->nombre().compare(nombre, Qt::CaseInsensitive) == 0)
         return actual;
-    if (libro != nullptr) return libro->buscarHoja(nombre);
+    if (libro == nullptr) return nullptr;
+
+    HojaCalculo* exacta = libro->buscarHoja(nombre);          // el nombre tal cual
+    if (exacta != nullptr) return exacta;
+
+    QString clave = claveHoja(nombre);                         // sin espacios ni mayusculas
+    if (clave.isEmpty()) return nullptr;
+    if (actual != nullptr && claveHoja(actual->nombre()) == clave) return actual;
+    for (const NodoHoja* n = libro->primerNodo(); n != nullptr; n = n->siguiente)
+        if (claveHoja(n->hoja->nombre()) == clave) return n->hoja;
     return nullptr;
+}
+
+// Alias en espanol de funciones (con y sin tilde)
+QString nombreCanonicoFuncion(const QString& mayusculas)
+{
+    if (mayusculas == QStringLiteral("MAXIMO") || mayusculas == QStringLiteral("M\u00C1XIMO"))
+        return QStringLiteral("MAX");
+    if (mayusculas == QStringLiteral("MINIMO") || mayusculas == QStringLiteral("M\u00CDNIMO"))
+        return QStringLiteral("MIN");
+    return mayusculas;
 }
 
 // Token Referencia/Rango -> Dato (siempre de clase Rng, o un error)
@@ -257,6 +288,12 @@ Dato aritmetica(char op, const Dato& izq, const Dato& der)
         case '/':
             if (b.num == 0) return Dato::error(CodigoError::DivCero);
             return Dato::numero(a.num / b.num);
+        case '^': {
+            if (a.num == 0 && b.num < 0) return Dato::error(CodigoError::DivCero);
+            const double r = std::pow(a.num, b.num);
+            if (!std::isfinite(r)) return Dato::error(CodigoError::Valor);   // (-8)^0.5, desbordamiento
+            return Dato::numero(r);
+        }
     }
     return Dato::error(CodigoError::Valor);
 }
@@ -440,6 +477,8 @@ NodoToken* EvaluadorFormulas::tokenizar(const QString& formula, CodigoError& err
         if (ch.isSpace()) { i++; continue; }
 
         NodoToken* t = nullptr;
+        int inicioTok = i;       // donde empieza este token
+        int posCelda = -1;       // donde empieza la parte "A1" de una referencia
 
         if ((ch.isDigit() && ch.unicode() <= '9') || ch == QChar('.')) {          // numero
             int j = i;
@@ -474,6 +513,7 @@ NodoToken* EvaluadorFormulas::tokenizar(const QString& formula, CodigoError& err
                     error = CodigoError::Ref;
                 } else {
                     i = j + 2;
+                    posCelda = i;
                     t = leerReferencia(s, i, hoja + "!", CodigoError::Ref, error);
                 }
             }
@@ -483,13 +523,15 @@ NodoToken* EvaluadorFormulas::tokenizar(const QString& formula, CodigoError& err
             while (j < n && esCaracterIdent(s[j])) j++;
 
             if (j < n && s[j] == QChar('(')) {
-                t = nuevoToken(TipoToken::Funcion, s.mid(i, j - i).toUpper());
+                t = nuevoToken(TipoToken::Funcion, nombreCanonicoFuncion(s.mid(i, j - i).toUpper()));
                 i = j + 1;                                    // el '(' va incluido en la funcion
             } else if (j < n && s[j] == QChar('!')) {
                 QString prefijo = s.mid(i, j - i) + "!";
                 i = j + 1;
+                posCelda = i;
                 t = leerReferencia(s, i, prefijo, CodigoError::Ref, error);
             } else {
+                posCelda = i;
                 t = leerReferencia(s, i, QString(), CodigoError::Nombre, error);
             }
         }
@@ -514,11 +556,26 @@ NodoToken* EvaluadorFormulas::tokenizar(const QString& formula, CodigoError& err
             t = nuevoToken(TipoToken::Operador, QString(ch), 3);
             i++;
         }
+        else if (ch == QChar('^')) {                               // potencia
+            t = nuevoToken(TipoToken::Operador, QStringLiteral("^"), 4);
+            i++;
+        }
         else if (ch == QChar('(')) { t = nuevoToken(TipoToken::ParentesisIzq, "("); i++; }
         else if (ch == QChar(')')) { t = nuevoToken(TipoToken::ParentesisDer, ")"); i++; }
         else if (ch == QChar(';')) { t = nuevoToken(TipoToken::SeparadorArg, ";"); i++; }
+        else if (ch == QChar('#') &&
+                 s.mid(i, 5).compare(QStringLiteral("#REF!"), Qt::CaseInsensitive) == 0) {
+            t = nuevoToken(TipoToken::Referencia, QStringLiteral("#REF!"));   // celda eliminada
+            i += 5;
+        }
         else {
             error = CodigoError::Valor;                       // caracter no soportado
+        }
+
+        if (t != nullptr && (t->tipo == TipoToken::Referencia || t->tipo == TipoToken::Rango)) {
+            t->inicio = inicioTok;
+            t->fin = i;
+            t->inicioCelda = (posCelda >= 0) ? posCelda : inicioTok;
         }
 
         if (t != nullptr) {
@@ -582,7 +639,7 @@ NodoToken* EvaluadorFormulas::aPostfijo(NodoToken* tokensInfijos, CodigoError& e
             if (esperaOperando) {
                 if (t->tipo == TipoToken::Operador && t->texto == "-") {   // negacion unaria
                     t->texto = "neg";
-                    t->precedencia = 4;
+                    t->precedencia = 5;      // mas fuerte que '^' (4): -2^2 = 4, como en Excel
                     ops.push(t);             // asociativa a la derecha: no saca nada
                     break;
                 }
@@ -744,7 +801,10 @@ ResultadoEvaluacion EvaluadorFormulas::evaluarPostfijo(NodoToken* tokensPostfijo
 
     fin = escalar(fin);
     switch (fin.clase) {
-    case Dato::Num: res.numero = fin.num; break;
+    case Dato::Num:
+        if (!std::isfinite(fin.num)) res.error = CodigoError::Valor;   // desbordamiento (inf / nan)
+        else                         res.numero = fin.num;
+        break;
     case Dato::Txt: res.esTexto = true; res.texto = fin.txt; break;
     case Dato::Err: res.error = fin.err; break;
     default:        res.error = CodigoError::Valor; break;
@@ -869,4 +929,182 @@ bool EvaluadorFormulas::creaReferenciaCircular(const QString& formula, HojaCalcu
     liberarListaRefs(pendientes);
     liberarListaRefs(visitados);
     return circular;
+}
+
+// ---------------------------------------------------------------------
+//  Mantenimiento de referencias al insertar/eliminar filas o columnas y al
+//  renombrar hojas (lo invoca LibroTrabajo; ver EvaluadorFormulas.h)
+// ---------------------------------------------------------------------
+namespace {
+
+// Referencia de un token Referencia/Rango ya tokenizado.
+bool leerTokenRef(const NodoToken* t, QString& nombreHoja, Rango& r)
+{
+    QString ref;
+    separarHoja(t->texto, nombreHoja, ref);
+    if (t->tipo == TipoToken::Rango)
+        return Coordenadas::parsearRango(ref, r);
+
+    int f, c;
+    if (!Coordenadas::parsearCelda(ref, f, c)) return false;
+    r = Rango(f, c, f, c);
+    return true;
+}
+
+// Ajusta el intervalo [a,b] (filas o columnas) por una insercion (delta > 0) o una
+// eliminacion (delta < 0) en 'k'. Devuelve false si la referencia deja de existir.
+bool ajustarIndices(int& a, int& b, int k, int delta)
+{
+    if (delta > 0) {                         // se inserto antes de k
+        if (a >= k) a++;
+        if (b >= k) b++;                     // un rango que contiene k se estira
+        return true;
+    }
+    if (k < a) { a--; b--; return true; }    // se elimino algo antes del rango
+    if (k > b) return true;                  // se elimino algo despues
+    if (a == b) return false;                // se elimino la celda referenciada
+    b--;                                     // se elimino una fila del rango: se encoge
+    return true;
+}
+
+// "Hoja1!" o "'Ventas 2024'!" (vacio si el nombre no se puede escribir en una formula)
+QString prefijoDeHoja(const QString& nombre)
+{
+    QString n = nombre.trimmed();
+    if (n.isEmpty() || n.contains(QChar('\''))) return QString();
+
+    bool simple = (n[0].isLetter() || n[0] == QChar('_'));
+    for (int i = 0; simple && i < n.length(); i++)
+        if (!(n[i].isLetterOrNumber() || n[i] == QChar('_'))) simple = false;
+
+    return simple ? n + "!" : "'" + n + "'!";
+}
+
+} // namespace
+
+int EvaluadorFormulas::ajustarReferenciasPorEstructura(LibroTrabajo* libro, HojaCalculo* hojaModificada,
+                                                       bool esFila, int indice, int delta)
+{
+    if (libro == nullptr || hojaModificada == nullptr || (delta != 1 && delta != -1))
+        return 0;
+
+    int cambiadas = 0;
+
+    for (const NodoHoja* nodo = libro->primerNodo(); nodo != nullptr; nodo = nodo->siguiente) {
+        HojaCalculo* hoja = nodo->hoja;
+
+        for (int f = 0; f < hoja->filas(); f++) {
+            for (int c = 0; c < hoja->columnas(); c++) {
+                Celda* celda = hoja->celda(f, c);
+                if (celda == nullptr || celda->tipo() != TipoContenido::Formula) continue;
+
+                // Mismo texto que usa tokenizar(), para que las posiciones coincidan
+                QString s = celda->contenidoCrudo().trimmed();
+                if (s.startsWith('=')) s = s.mid(1);
+
+                CodigoError error = CodigoError::Ninguno;
+                NodoToken* tokens = tokenizar(celda->contenidoCrudo(), error);
+                if (tokens == nullptr) continue;             // formula rota: se deja igual
+
+                QString nueva;
+                int copiado = 0;
+                bool huboCambio = false;
+
+                for (const NodoToken* t = tokens; t != nullptr; t = t->siguiente) {
+                    if (t->tipo != TipoToken::Referencia && t->tipo != TipoToken::Rango) continue;
+
+                    QString nombreHoja;
+                    Rango r;
+                    if (!leerTokenRef(t, nombreHoja, r)) continue;
+                    if (buscarHojaPorNombre(nombreHoja, hoja, libro) != hojaModificada) continue;
+
+                    int a = esFila ? r.fila1 : r.columna1;
+                    int b = esFila ? r.fila2 : r.columna2;
+
+                    if (!ajustarIndices(a, b, indice, delta)) {            // celda eliminada
+                        nueva += s.mid(copiado, t->inicio - copiado) + QStringLiteral("#REF!");
+                        copiado = t->fin;
+                        huboCambio = true;
+                        continue;
+                    }
+
+                    if (esFila) { r.fila1 = a;    r.fila2 = b; }
+                    else        { r.columna1 = a; r.columna2 = b; }
+
+                    QString textoNuevo = (t->tipo == TipoToken::Rango)
+                                             ? Coordenadas::textoRango(r)
+                                             : Coordenadas::textoCelda(r.fila1, r.columna1);
+                    QString textoViejo = s.mid(t->inicioCelda, t->fin - t->inicioCelda);
+                    if (textoNuevo.compare(textoViejo, Qt::CaseInsensitive) == 0) continue;
+
+                    nueva += s.mid(copiado, t->inicioCelda - copiado) + textoNuevo;
+                    copiado = t->fin;
+                    huboCambio = true;
+                }
+                liberarListaTokens(tokens);
+
+                if (huboCambio) {
+                    nueva += s.mid(copiado);
+                    celda->establecerContenido("=" + nueva);
+                    cambiadas++;
+                }
+            }
+        }
+    }
+    return cambiadas;
+}
+
+int EvaluadorFormulas::ajustarReferenciasPorRenombre(LibroTrabajo* libro, HojaCalculo* hojaRenombrada,
+                                                     const QString& nuevoNombre)
+{
+    if (libro == nullptr || hojaRenombrada == nullptr) return 0;
+
+    QString prefijoNuevo = prefijoDeHoja(nuevoNombre);
+    if (prefijoNuevo.isEmpty()) return 0;            // nombre que no se puede escribir en una formula
+
+    int cambiadas = 0;
+
+    for (const NodoHoja* nodo = libro->primerNodo(); nodo != nullptr; nodo = nodo->siguiente) {
+        HojaCalculo* hoja = nodo->hoja;
+
+        for (int f = 0; f < hoja->filas(); f++) {
+            for (int c = 0; c < hoja->columnas(); c++) {
+                Celda* celda = hoja->celda(f, c);
+                if (celda == nullptr || celda->tipo() != TipoContenido::Formula) continue;
+
+                QString s = celda->contenidoCrudo().trimmed();
+                if (s.startsWith('=')) s = s.mid(1);
+
+                CodigoError error = CodigoError::Ninguno;
+                NodoToken* tokens = tokenizar(celda->contenidoCrudo(), error);
+                if (tokens == nullptr) continue;
+
+                QString nueva;
+                int copiado = 0;
+                bool huboCambio = false;
+
+                for (const NodoToken* t = tokens; t != nullptr; t = t->siguiente) {
+                    if (t->tipo != TipoToken::Referencia && t->tipo != TipoToken::Rango) continue;
+                    if (t->inicioCelda <= t->inicio) continue;      // sin hoja explicita
+
+                    QString nombreHoja;
+                    Rango r;
+                    if (!leerTokenRef(t, nombreHoja, r)) continue;
+                    if (buscarHojaPorNombre(nombreHoja, hoja, libro) != hojaRenombrada) continue;
+
+                    nueva += s.mid(copiado, t->inicio - copiado) + prefijoNuevo;
+                    copiado = t->inicioCelda;
+                    huboCambio = true;
+                }
+                liberarListaTokens(tokens);
+
+                if (huboCambio) {
+                    nueva += s.mid(copiado);
+                    celda->establecerContenido("=" + nueva);
+                    cambiadas++;
+                }
+            }
+        }
+    }
+    return cambiadas;
 }
