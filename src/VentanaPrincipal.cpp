@@ -25,6 +25,9 @@
 #include <QModelIndex>
 #include <QSignalBlocker>
 #include <QStringList>
+#include <QScrollBar>
+#include <QTimer>
+#include <QPointer>
 #include <functional>
 #include <algorithm>
 
@@ -185,6 +188,11 @@ void VentanaPrincipal::crearMenuPrincipal()
     QAction* nuevaHoja = hoja->addAction("&Nueva hoja");
     nuevaHoja->setStatusTip("Agrega una pestaña al libro");
     connect(nuevaHoja, &QAction::triggered, this, &VentanaPrincipal::alAgregarHoja);
+
+    QAction* masFilas = hoja->addAction("Agregar &filas (+50)");
+    masFilas->setShortcut(QKeySequence("Ctrl+Shift+Down"));
+    masFilas->setStatusTip("Agrega 50 filas al final de la hoja (tambien crece sola al llegar al final)");
+    connect(masFilas, &QAction::triggered, this, &VentanaPrincipal::alAgregarFilas);
 
     QMenu* ayuda = menuBar()->addMenu("A&yuda");
     QAction* acerca = ayuda->addAction("&Acerca de...");
@@ -472,10 +480,82 @@ QTableWidget* VentanaPrincipal::crearTablaDeHoja(HojaCalculo* hoja)
 
     connect(nueva, &QTableWidget::cellChanged,
             this, &VentanaPrincipal::alCambiarCelda);
+    // La hoja crece sola: al llegar a la ultima fila (con el teclado) o al final
+    // del scroll (con el raton) se agregan 50 filas, hasta Config::MAX_FILAS.
+    // Se hace en el siguiente ciclo de eventos para no tocar la tabla en pleno
+    // manejo de la senal que la movio.
+    QPointer<QTableWidget> guardia(nueva);
+    auto pedirExtension = [this, guardia]() {
+        QTimer::singleShot(0, this, [this, guardia]() {
+            if (!guardia.isNull())
+                extenderFilas(guardia.data(), 50);
+        });
+    };
+
     connect(nueva, &QTableWidget::currentCellChanged,
-            this, [this](int, int, int, int) { alSeleccionarCelda(); });
+            this, [this, nueva, pedirExtension](int fila, int, int, int) {
+                alSeleccionarCelda();
+                if (fila >= 0 && fila >= nueva->rowCount() - 1)
+                    pedirExtension();
+            });
+
+    connect(nueva->verticalScrollBar(), &QScrollBar::valueChanged,
+            this, [nueva, pedirExtension](int valor) {
+                if (valor > 0 && valor >= nueva->verticalScrollBar()->maximum())
+                    pedirExtension();
+            });
 
     return nueva;
+}
+
+// Agrega filas vacias AL FINAL de la hoja (no desplaza nada, asi que las formulas
+// y el historial siguen valiendo) y hace crecer la cuadricula. Se detiene en
+// Config::MAX_FILAS.
+void VentanaPrincipal::extenderFilas(QTableWidget* tablaHoja, int cantidad)
+{
+    HojaCalculo* hoja = hojaDeTabla(tablaHoja);
+    if (libro == nullptr || hoja == nullptr || cantidad <= 0)
+        return;
+
+    const int antes = hoja->filas();
+    const int disponibles = Config::MAX_FILAS - antes;
+
+    if (disponibles <= 0) {
+        statusBar()->showMessage(
+            QString("Limite alcanzado: %1 filas por hoja.").arg(Config::MAX_FILAS));
+        return;
+    }
+
+    const int pedidas = std::min(cantidad, disponibles);
+    int agregadas = 0;
+    while (agregadas < pedidas && hoja->insertarFila(hoja->filas()))
+        ++agregadas;
+
+    if (agregadas == 0)
+        return;
+
+    // La matriz nueva no conserva las listas de dependientes: se rearman una vez.
+    libro->reconstruirDependencias();
+
+    {
+        const QSignalBlocker bloqueo(tablaHoja);
+        tablaHoja->setRowCount(hoja->filas());
+    }
+
+    for (int f = antes; f < hoja->filas(); ++f)
+        for (int c = 0; c < hoja->columnas(); ++c)
+            refrescarCelda(tablaHoja, hoja, f, c);
+
+    statusBar()->showMessage(QString("Hoja ampliada: %1 filas.").arg(hoja->filas()));
+}
+
+void VentanaPrincipal::alAgregarFilas()
+{
+    if (libro == nullptr || tabla == nullptr) {
+        statusBar()->showMessage("Crea un libro primero (Archivo -> Nuevo libro).");
+        return;
+    }
+    extenderFilas(tabla, 50);
 }
 
 void VentanaPrincipal::crearLibroVisual()

@@ -32,6 +32,7 @@ private slots:
     void alConfirmarBarraFormulas();
     void alCambiarPestana(int indice);
     void alAgregarHoja();
+    void alAgregarFilas();
     void alActualizarBarraEstado();
     void alDeshacer();
     void alRehacer();
@@ -65,6 +66,7 @@ private:
     void crearMenuPrincipal();
     void aplicarEstilo();
     void crearLibroVisual();
+    void extenderFilas(QTableWidget* tablaHoja, int cantidad);   // agrega filas al final (hasta MAX_FILAS)
     void construirVistaDelLibro();   // arma pestanas y barra de formulas con el libro ACTUAL
 
     // --- Persona 5: archivos y herramientas (VentanaPrincipalArchivos.cpp) ---

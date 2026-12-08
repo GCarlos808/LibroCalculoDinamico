@@ -288,6 +288,12 @@ Dato aritmetica(char op, const Dato& izq, const Dato& der)
         case '/':
             if (b.num == 0) return Dato::error(CodigoError::DivCero);
             return Dato::numero(a.num / b.num);
+        case '^': {
+            if (a.num == 0 && b.num < 0) return Dato::error(CodigoError::DivCero);
+            const double r = std::pow(a.num, b.num);
+            if (!std::isfinite(r)) return Dato::error(CodigoError::Valor);   // (-8)^0.5, desbordamiento
+            return Dato::numero(r);
+        }
     }
     return Dato::error(CodigoError::Valor);
 }
@@ -550,6 +556,10 @@ NodoToken* EvaluadorFormulas::tokenizar(const QString& formula, CodigoError& err
             t = nuevoToken(TipoToken::Operador, QString(ch), 3);
             i++;
         }
+        else if (ch == QChar('^')) {                               // potencia
+            t = nuevoToken(TipoToken::Operador, QStringLiteral("^"), 4);
+            i++;
+        }
         else if (ch == QChar('(')) { t = nuevoToken(TipoToken::ParentesisIzq, "("); i++; }
         else if (ch == QChar(')')) { t = nuevoToken(TipoToken::ParentesisDer, ")"); i++; }
         else if (ch == QChar(';')) { t = nuevoToken(TipoToken::SeparadorArg, ";"); i++; }
@@ -629,7 +639,7 @@ NodoToken* EvaluadorFormulas::aPostfijo(NodoToken* tokensInfijos, CodigoError& e
             if (esperaOperando) {
                 if (t->tipo == TipoToken::Operador && t->texto == "-") {   // negacion unaria
                     t->texto = "neg";
-                    t->precedencia = 4;
+                    t->precedencia = 5;      // mas fuerte que '^' (4): -2^2 = 4, como en Excel
                     ops.push(t);             // asociativa a la derecha: no saca nada
                     break;
                 }

@@ -10,7 +10,7 @@ namespace Config {
     const int COLUMNAS_INICIALES = 26; // A..Z
     const int FILAS_INICIALES = 50; // 1..50
     const int MAX_COLUMNAS = 52; // A..AZ
-    const int MAX_FILAS = 100;
+    const int MAX_FILAS = 1000; // la hoja arranca con FILAS_INICIALES y crece sola hasta aqui
     const int LIMITE_HISTORIAL = 50; // el enunciado exige minimo 20
 }
 
