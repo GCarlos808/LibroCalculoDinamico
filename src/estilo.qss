@@ -60,3 +60,201 @@ QLabel#portada {
     font-size: 22px;
     background: transparent;
 }
+
+/* ====================================================================
+   Parte superior GRIS siempre (no depende del tema de Windows).
+   Los iconos de la cinta se dibujan en gris claro, por eso el fondo
+   tiene que ser oscuro. Las celdas quedan blancas.
+   ==================================================================== */
+
+/* ---- Cinta de formato ---- */
+QToolBar#cintaFormato {
+    background-color: #2a2f2c;
+    border: none;
+    border-bottom: 1px solid #3d4440;
+    spacing: 4px;
+    padding: 4px 8px;
+}
+
+QToolBar#cintaFormato::separator {
+    background-color: #3d4440;
+    width: 1px;
+    margin: 6px 8px;
+}
+
+QToolBar#cintaFormato QToolButton {
+    color: #e8e6e3;
+    background-color: transparent;
+    border: 1px solid transparent;
+    border-radius: 4px;
+    padding: 3px 6px;
+    font-size: 12px;
+}
+
+QToolBar#cintaFormato QToolButton:hover {
+    background-color: #3d4a42;
+}
+
+QToolBar#cintaFormato QToolButton:pressed {
+    background-color: #1a5c38;
+}
+
+QToolBar#cintaFormato QToolButton:checked {
+    background-color: #217346;
+    border: 1px solid #2e9c5e;
+    color: #ffffff;
+}
+
+QToolBar#cintaFormato QToolButton:disabled {
+    color: #7d827f;
+}
+
+QToolButton#botonFormato {
+    background-color: #252825;
+    color: #e8e6e3;
+    border: 1px solid #3d4440;
+    border-radius: 3px;
+    padding: 2px 8px;
+}
+
+QToolButton#botonFormato:hover {
+    background-color: #3d4a42;
+}
+
+QToolButton#botonFormato:checked {
+    background-color: #217346;
+    border: 1px solid #2e9c5e;
+    color: #ffffff;
+}
+
+QToolButton#botonFormato::menu-button {
+    border: none;
+    width: 16px;
+}
+
+/* ---- Barra de formulas ---- */
+QLabel {
+    color: #e8e6e3;
+}
+
+QLineEdit {
+    background-color: #252825;
+    color: #e8e6e3;
+    border: 1px solid #3d4440;
+    border-radius: 3px;
+    padding: 3px 6px;
+    selection-background-color: #217346;
+    selection-color: #ffffff;
+}
+
+/* El editor que se abre DENTRO de una celda queda blanco, como la celda. */
+QAbstractItemView QLineEdit {
+    background-color: #ffffff;
+    color: #000000;
+    border: 1px solid #217346;
+    border-radius: 0px;
+    padding: 0px 2px;
+}
+
+/* ---- Cuadricula: celdas BLANCAS, encabezados grises ---- */
+QTableWidget {
+    background-color: #ffffff;
+    color: #000000;
+    gridline-color: #d4d4d4;
+    selection-background-color: #bfe0cc;
+    selection-color: #000000;
+    border: none;
+}
+
+QHeaderView::section {
+    background-color: #e9ecea;
+    color: #2a2f2c;
+    border: 1px solid #cfd3d0;
+    padding: 2px 4px;
+}
+
+QTableCornerButton::section {
+    background-color: #e9ecea;
+    border: 1px solid #cfd3d0;
+}
+
+/* ---- Pestanas de hojas (abajo) y boton + ---- */
+QTabWidget::pane {
+    border: 1px solid #3d4440;
+}
+
+QTabBar::tab {
+    background-color: #2a2f2c;
+    color: #c8c4bc;
+    padding: 5px 16px;
+    border: 1px solid #3d4440;
+}
+
+QTabBar::tab:selected {
+    background-color: #217346;
+    color: #ffffff;
+}
+
+QTabBar::tab:hover:!selected {
+    background-color: #3d4a42;
+}
+
+QTabWidget QToolButton {
+    color: #e8e6e3;
+    background-color: transparent;
+    border: none;
+    padding: 2px 10px;
+    font-size: 16px;
+}
+
+QTabWidget QToolButton:hover {
+    background-color: #3d4a42;
+}
+
+/* ---- Panel de graficos, botones y dialogos ---- */
+QDockWidget {
+    color: #e8e6e3;
+}
+
+QDockWidget::title {
+    background-color: #2a2f2c;
+    padding: 6px;
+    border-bottom: 1px solid #3d4440;
+}
+
+QPushButton {
+    background-color: #3a403c;
+    color: #e8e6e3;
+    border: 1px solid #4b534e;
+    border-radius: 4px;
+    padding: 5px 14px;
+}
+
+QPushButton:hover {
+    background-color: #3d4a42;
+}
+
+QPushButton:pressed {
+    background-color: #217346;
+    color: #ffffff;
+}
+
+QPushButton:disabled {
+    color: #7d827f;
+}
+
+QDialog, QMessageBox, QInputDialog {
+    background-color: #2a2f2c;
+    color: #e8e6e3;
+}
+
+QCheckBox {
+    color: #e8e6e3;
+}
+
+QToolTip {
+    background-color: #f5f5f5;
+    color: #222222;
+    border: 1px solid #888888;
+    padding: 3px;
+}
